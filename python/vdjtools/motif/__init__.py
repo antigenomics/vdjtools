@@ -31,6 +31,8 @@ _EXPORTS = {
     "summarize": "pipeline",
     "load_control": "pipeline",
     "motif_frame": "pwm",
+    "frame_scan": "pwm",
+    "frame_depth": "pwm",
     "motif_pwm": "pwm",
     "motif_logo": "pwm",
     "motif_columns": "pwm",

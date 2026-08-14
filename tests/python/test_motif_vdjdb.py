@@ -76,11 +76,13 @@ def test_foreground_counts_reproduce_the_shipped_file_exactly(pwms, members):
     got = (frame.group_by("meta_id").len().row(0, named=True))
     assert got["len"] == 1054
 
-    # Count per (position, symbol) directly off the embedded strings, no background needed.
-    counts = (frame.select(pl.col("embedded").str.split("").alias("s"))  # noqa: E501
-              .with_row_index("i").explode("s").filter(pl.col("s") != "")
-              .with_columns(pl.int_range(pl.len()).over("i").cast(pl.Int32).alias("pos"))
-              .group_by(["pos", "s"]).len().rename({"s": "aa", "len": "our_count"}))
+    # Count per (position, symbol) directly off the embedded strings.
+    emb = frame["embedded"].to_list()
+    arr = np.frombuffer("".join(emb).encode("ascii"), dtype=np.uint8).reshape(len(emb), 13)
+    counts = pl.DataFrame(
+        [(p, chr(a), int((arr[:, p] == a).sum()))
+         for p in range(13) for a in np.unique(arr)],
+        orient="row", schema=[("pos", pl.Int32), ("aa", pl.Utf8), ("our_count", pl.Int64)])
 
     ref = pwms.filter(pl.col("cid") == CID).select(
         pl.col("pos").cast(pl.Int32), pl.col("aa"), pl.col("count").alias("ref_count"),

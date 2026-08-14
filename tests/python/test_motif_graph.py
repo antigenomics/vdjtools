@@ -265,7 +265,8 @@ def test_discover_recovers_a_planted_motif_and_nothing_else():
     got = set(members.filter(pl.col("meta_id") == top["meta_id"])[JUNCTION_AA].to_list())
     assert got <= set(motif), f"noise leaked into the motif: {sorted(got - set(motif))}"
     assert len(got) >= 5
-    assert top["lengths"] == [13] and top["n_v"] == 1 and top["n_j"] == 1
+    assert top["lengths"] == "13" and top["n_len"] == 1
+    assert top["n_v"] == 1 and top["n_j"] == 1
     assert summary["size"].sum() == members.height
     assert set(members["member_role"].unique().to_list()) == {"core"}
 

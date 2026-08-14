@@ -1138,3 +1138,123 @@ def model_log(
     if not log.height:
         _err(f"{spec!r} carries no training log (it was not fitted by this tool)")
     _write(log, out)
+
+
+# ---------------------------------------------------------------------------- motif workshop
+motif_app = typer.Typer(
+    no_args_is_help=True,
+    help="Metaclonotypes and motif logos: discover convergent clonotype families in a repertoire, "
+         "then render their position weight matrices.\n\n"
+         "Discovery is a TCRnet enrichment prefilter, a V/J-partitioned similarity graph over the "
+         "survivors, and community detection; `presets` lists the coherent settings. The logo has "
+         "two panels -- plain information content, and information relative to a V/J/length-matched "
+         "background, in which germline columns collapse and only selected positions remain.",
+)
+app.add_typer(motif_app, name="motif")
+
+
+@motif_app.command("presets")
+def motif_presets(out: Optional[Path] = _OUT) -> None:
+    """List the discovery presets, ranked, with the settings each one implies."""
+    from vdjtools.motif import presets
+
+    _write(presets.table(), out)
+
+
+@motif_app.command("discover")
+def motif_discover(
+    sample: Path = typer.Argument(..., help="Clonotype table."),
+    fmt: str = _FMT,
+    prefix: Path = typer.Option(..., "--out", "-o",
+                                help="Output prefix: writes <prefix>.members.tsv and "
+                                     "<prefix>.summary.tsv (.parquet if the prefix ends in .parquet)."),
+    preset: str = typer.Option("indel", "--preset", help="Discovery preset (see `motif presets`)."),
+    control: Optional[Path] = typer.Option(None, "--control",
+                                           help="Control repertoire table; default loads the "
+                                                "matched background for the locus."),
+    locus: Optional[str] = typer.Option(None, "--locus", help="Force a single locus, e.g. TRB."),
+    species: str = typer.Option("human", "--species"),
+    min_size: Optional[int] = typer.Option(None, "--min-size",
+                                           help="Drop metaclonotypes below this size."),
+    top_n: Optional[int] = typer.Option(None, "--top-n",
+                                        help="Take the N most enriched clonotypes as cores instead "
+                                             "of applying the preset's significance threshold."),
+    no_extend: bool = typer.Option(False, "--no-extend",
+                                   help="Do not recruit non-core neighbours."),
+    threads: int = _THREADS,
+) -> None:
+    """Discover metaclonotypes in one repertoire."""
+    from vdjtools.io import read
+    from vdjtools.motif import discover
+
+    df = read(sample, fmt=fmt)
+    ctl = read(control, fmt="auto") if control is not None else None
+    try:
+        members, summary = discover(df, preset=preset, control=ctl, species=species, locus=locus,
+                                    min_size=min_size, top_n=top_n, extend=not no_extend,
+                                    threads=threads)
+    except (ImportError, KeyError, ValueError) as e:
+        _err(str(e))
+    if not members.height:
+        _info("no metaclonotype passed the thresholds; try --top-n or a looser --preset")
+    suffix = ".parquet" if prefix.suffix.lower() in (".parquet", ".pq") else ".tsv"
+    stem = prefix.with_suffix("") if suffix == ".parquet" else prefix
+    _write(members, Path(f"{stem}.members{suffix}"))
+    _write(summary, Path(f"{stem}.summary{suffix}"))
+    _info(f"{summary.height} metaclonotype(s), {members.height} member(s)")
+
+
+@motif_app.command("logo")
+def motif_logo_cmd(
+    members: Path = typer.Argument(..., help="The <prefix>.members.tsv written by `motif discover`."),
+    out: Path = typer.Option(..., "--out", "-o", help="Figure path (.pdf/.png/.svg)."),
+    background: str = typer.Option(..., "--background",
+                                   help="Background source: 'control', 'model', 'parent' or a path "
+                                        "to a repertoire table. Required -- there is no default, "
+                                        "because the three answer different questions."),
+    parent: Optional[Path] = typer.Option(None, "--parent",
+                                          help="Donor repertoire for --background parent."),
+    locus: Optional[str] = typer.Option(None, "--locus"),
+    species: str = typer.Option("human", "--species"),
+    meta_id: Optional[int] = typer.Option(None, "--meta-id",
+                                          help="Render this metaclonotype alone as a full panel."),
+    page: int = typer.Option(0, "--page", help="Gallery page (0-based)."),
+    sort_by: str = typer.Option("d_js_mean", "--sort-by",
+                                help="d_js_mean | d_js | n_eff."),
+    weight: str = typer.Option("uniform", "--weight", help="uniform | count."),
+    scores_out: Optional[Path] = typer.Option(None, "--scores",
+                                              help="Also write the per-metaclonotype scores here."),
+) -> None:
+    """Render metaclonotype logos: a gallery page, or one full panel with --meta-id."""
+    from vdjtools.io import read
+    from vdjtools.motif import (
+        motif_frame, motif_logo, motif_pwm, motif_scores, plot_motif_gallery, plot_motif_panel,
+    )
+    from vdjtools.motif.pipeline import summarize
+
+    # Read the membership table VERBATIM. io.read normalises to the canonical clonotype schema and
+    # would drop meta_id / member_role / weight -- everything that makes this a membership table.
+    df = (pl.read_parquet(members) if members.suffix.lower() in (".parquet", ".pq")
+          else pl.read_csv(members, separator="\t"))
+    bg = read(Path(background), fmt="auto") if Path(background).exists() else background
+    par = read(parent, fmt="auto") if parent is not None else None
+    try:
+        frame = motif_frame(df, weight=weight)
+        logo = motif_logo(motif_pwm(frame, background=bg, species=species, locus=locus,
+                                    parent=par))
+        scores = motif_scores(logo)
+        if meta_id is not None:
+            sub = logo.filter(pl.col("meta_id") == meta_id)
+            if not sub.height:
+                _err(f"no metaclonotype with meta_id {meta_id}")
+            row = summarize(df.filter(pl.col("meta_id") == meta_id))
+            fig = plot_motif_panel(sub, meta=row.to_dicts()[0] if row.height else None)
+        else:
+            fig, _ = plot_motif_gallery(logo, scores, summary=summarize(df),
+                                        sort_by=sort_by, page=page)
+    except (ImportError, KeyError, ValueError) as e:
+        _err(str(e))
+    fig.savefig(out, dpi=160, bbox_inches="tight")
+    _info(f"wrote {out}")
+    if scores_out is not None:
+        _write(scores, scores_out)

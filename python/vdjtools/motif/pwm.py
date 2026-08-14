@@ -13,9 +13,11 @@ metaclonotypes come in (VDJdb releases clusters at 5 members).
 **The frame.** Members of one metaclonotype need not share a length, and a position weight matrix
 needs a column index. :func:`seqtree.embed_in_frame` supplies one: a single contiguous gap block
 opening at a fixed frame column ``c``, so columns ``[0, c)`` are left-anchored on the V side and the
-rest right-anchored on the J side. seqtree's own analysis shows this is the *only* transitive gap
-rule, hence the only one under which a set of unequal-length sequences has a consistent column index
-at all. ``c`` is chosen by :meth:`seqtree.IslandProfile.fit` to minimise summed column entropy.
+rest right-anchored on the J side. ``c`` is swept over its whole admissible range and chosen to
+minimise summed column entropy -- see :func:`frame_scan`, which returns the curve so the choice is
+auditable. That sweep matters: a V-anchored motif lands in **one** column at the swept ``c`` and is
+smeared across five at the fixed "block after residue 3-4" rule. :func:`frame_depth` reports whether
+any single-block frame fits at all.
 
 **The background is a mixture, not a lookup.** The obvious implementation -- match the
 metaclonotype's plurality V and J and read one background cell -- is wrong whenever the members are
@@ -72,21 +74,94 @@ _BACKGROUNDS = ("control", "model", "parent")
 # --------------------------------------------------------------------------- frame
 
 
-def _fit_frame(seqs: "list[str]", c: int | None) -> "tuple[int, int]":
-    """``(c, width)`` for one metaclonotype's members.
+def frame_scan(seqs: "list[str]", *, gap: str = GAP) -> pl.DataFrame:
+    """Summed column entropy for **every** admissible frame column — the alignment, audited.
 
-    ``c`` is delegated to :meth:`seqtree.IslandProfile.fit`, which minimises summed column entropy
-    over every admissible frame column -- the frame the members themselves prefer. On real islands
-    its mode is 6, which is where crystal structures put the indel.
+    A single contiguous gap block at frame column ``c`` makes columns ``[0, c)`` left-anchored on
+    the V side and the rest right-anchored on the J side. Which ``c`` is right is not a convention
+    to pick once; it depends on where the motif is anchored, and it is decided by the members.
+
+    Measured on synthetic metaclonotypes spanning lengths 12-16, 300 members, with a two-residue
+    motif that cannot arise by chance:
+
+    ==========================  ==========  =======================================================
+    motif placement             argmin c    fraction of members with the motif in one column
+    ==========================  ==========  =======================================================
+    V-anchored, offset 5        7           **100%** at ``c*``; only 20% at the fixed ``c = 3`` or 4
+    J-anchored, 6 from the end  5           100% at ``c*``; also 100% at ``c = 3`` or 4
+    offset varies per member    6           30.7% at best -- no single-block frame can align it
+    ==========================  ==========  =======================================================
+
+    So the fixed rules -- "open the block after residue 3-4", "before the last 3-4", "pad the
+    middle" -- are each one point of this curve, and picking one in advance is what smears a
+    V-anchored motif across five columns. Sweeping ``c`` recovers it exactly, because the minimum
+    lands *after* the motif, which is the same thing as saying the motif folds to the left.
+
+    The third row is the case a single block genuinely cannot represent. It is detectable from the
+    curve's ``depth`` (see below) but it is not fixable by a better ``c``: a motif at a member-varying
+    offset carries no column-frame information at all, and needs a different object -- a gapped
+    profile or a k-mer representation -- rather than a different frame.
+
+    Args:
+        seqs: The members. Frame width is the longest.
+        gap: Gap symbol.
+
+    Returns:
+        ``c, entropy, best`` — one row per admissible frame column, ``entropy`` in nats summed over
+        columns, ``best`` marking the minimum.
+    """
+    import seqtree
+
+    width = max(len(s) for s in seqs)
+    shortest = min(len(s) for s in seqs)
+    rows = []
+    for c in range(shortest + 1):
+        emb = [seqtree.embed_in_frame(s, width, c, gap) for s in seqs]
+        total = 0.0
+        for j in range(width):
+            cnt: dict[str, int] = {}
+            for e in emb:
+                cnt[e[j]] = cnt.get(e[j], 0) + 1
+            n = sum(cnt.values())
+            total -= sum((v / n) * math.log(v / n) for v in cnt.values() if v)
+        rows.append((c, total))
+    out = pl.DataFrame(rows, orient="row", schema=[("c", pl.Int32), ("entropy", pl.Float64)])
+    return out.with_columns((pl.col("entropy") == pl.col("entropy").min()).alias("best"))
+
+
+def frame_depth(scan: pl.DataFrame) -> float:
+    """How much the best frame column beats the worst, as a fraction: ``1 - H_min / H_max``.
+
+    A deep curve means the members agree on where the gap belongs, so the frame is meaningful.
+    A flat one means they do not, and the metaclonotype should be split by length or represented
+    some other way. Measured on the synthetic series in :func:`frame_scan`: 0.470 (V-anchored),
+    0.351 (J-anchored), 0.232 (offset varies), 0.215 (no motif at all).
+
+    WARNING: this separates *anchored* from *not*, and cannot separate "a motif at a varying
+    offset" from "no motif" -- under a column frame those two are the same thing.
+    """
+    if scan.is_empty():
+        return 0.0
+    hi = float(scan["entropy"].max())
+    return 0.0 if hi <= 0 else 1.0 - float(scan["entropy"].min()) / hi
+
+
+def _fit_frame(seqs: "list[str]", c: int | None) -> "tuple[int, int, float]":
+    """``(c, width, depth)`` for one metaclonotype's members.
+
+    Equal-length members have no gap block, so ``c`` is irrelevant and the depth is 0 by definition.
+    Otherwise ``c`` minimises summed column entropy over the whole admissible range (see
+    :func:`frame_scan`) -- the same objective :meth:`seqtree.IslandProfile.fit` uses, computed here
+    so the curve itself can be returned.
     """
     width = max(len(s) for s in seqs)
     if len(set(map(len, seqs))) == 1:
-        return (c if c is not None else min(width, 4)), width
+        return (c if c is not None else min(width, 4)), width, 0.0
+    scan = frame_scan(seqs)
+    depth = frame_depth(scan)
     if c is not None:
-        return c, width
-    import seqtree
-
-    return seqtree.IslandProfile.fit(seqs).c, width
+        return c, width, depth
+    return int(scan.filter(pl.col("best"))["c"][0]), width, depth
 
 
 def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
@@ -110,7 +185,10 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
 
     Returns:
         ``meta_id, member_id, junction_aa, v_call, j_call, length, weight, embedded, frame_c,
-        frame_width`` — one row per member, ``embedded`` the frame-width string with its gap block.
+        frame_width, frame_depth`` — one row per member, ``embedded`` the frame-width string with
+        its gap block, and ``frame_depth`` (see :func:`frame_depth`) how well any single-block frame
+        fits these members at all. A depth near 0 on a multi-length metaclonotype means no column
+        frame aligns them; split by length rather than trusting the columns.
 
     Raises:
         ValueError: If ``meta_id`` or ``junction_col`` is missing, or a metaclonotype spans more
@@ -133,7 +211,7 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
                 f"meta_id {mid} spans {n_len} distinct junction lengths (max_lengths="
                 f"{max_lengths}). One contiguous gap block cannot represent that honestly -- "
                 "split the metaclonotype by length, or raise max_lengths deliberately.")
-        cc, width = _fit_frame(seqs, c)
+        cc, width, depth = _fit_frame(seqs, c)
         base = (np.ones(len(seqs)) if weight == "uniform"
                 else sub[COUNT].to_numpy().astype(float))
         if w_in is not None:
@@ -149,16 +227,17 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
             pl.Series("embedded", [seqtree.embed_in_frame(s, width, cc, GAP) for s in seqs]),
             pl.lit(cc, dtype=pl.Int32).alias("frame_c"),
             pl.lit(width, dtype=pl.Int32).alias("frame_width"),
+            pl.lit(depth, dtype=pl.Float64).alias("frame_depth"),
         ))
     if not out:
         return pl.DataFrame(schema={"meta_id": pl.Int64, "member_id": pl.UInt32,
                                     JUNCTION_AA: pl.Utf8, V_CALL: pl.Utf8, J_CALL: pl.Utf8,
                                     "length": pl.Int32, "weight": pl.Float64,
                                     "embedded": pl.Utf8, "frame_c": pl.Int32,
-                                    "frame_width": pl.Int32})
+                                    "frame_width": pl.Int32, "frame_depth": pl.Float64})
     return pl.concat(out).with_row_index("member_id").select(
         "meta_id", "member_id", JUNCTION_AA, V_CALL, J_CALL, "length", "weight", "embedded",
-        "frame_c", "frame_width")
+        "frame_c", "frame_width", "frame_depth")
 
 
 # --------------------------------------------------------------------------- counting

@@ -265,15 +265,17 @@ def summarize(members: pl.DataFrame) -> pl.DataFrame:
         members: The membership frame from :func:`discover`.
 
     Returns:
-        ``meta_id, size, n_core, n_extended, freq_sum, v_call, j_call, n_v, n_j, lengths,
+        ``meta_id, size, n_core, n_extended, freq_sum, v_call, j_call, n_v, n_j, lengths, n_len,
         min_p_enrichment, min_q_value, max_neighbors`` — where ``v_call``/``j_call`` are the
-        plurality calls and ``lengths`` a sorted list of the distinct junction lengths.
+        plurality calls and ``lengths`` is a **comma-joined string** of the distinct junction
+        lengths. NOTE: a string rather than a list so the frame writes to TSV; a nested column
+        makes ``write_csv`` raise, and this is a report column with nothing to compute on.
     """
     if members.is_empty():
         return pl.DataFrame(schema={"meta_id": pl.Int64, "size": pl.UInt32, "n_core": pl.UInt32,
                                     "n_extended": pl.UInt32, "freq_sum": pl.Float64,
                                     "v_call": pl.Utf8, "j_call": pl.Utf8, "n_v": pl.UInt32,
-                                    "n_j": pl.UInt32, "lengths": pl.List(pl.UInt32),
+                                    "n_j": pl.UInt32, "lengths": pl.Utf8, "n_len": pl.UInt32,
                                     "min_p_enrichment": pl.Float64, "min_q_value": pl.Float64,
                                     "max_neighbors": pl.Int64})
     return (members
@@ -288,9 +290,13 @@ def summarize(members: pl.DataFrame) -> pl.DataFrame:
                  pl.col(V_CALL).n_unique().cast(pl.UInt32).alias("n_v"),
                  pl.col(J_CALL).n_unique().cast(pl.UInt32).alias("n_j"),
                  pl.col("_len").unique().sort().alias("lengths"),
+                 pl.col("_len").n_unique().cast(pl.UInt32).alias("n_len"),
                  pl.col("p_enrichment").min().alias("min_p_enrichment"),
                  pl.col("q_value").min().alias("min_q_value"),
                  pl.col("n_neighbors").max().alias("max_neighbors"))
+            # Collapse the length list AFTER the aggregation: inside agg the expression is already
+            # per-group-list-valued and list.join does not apply to it.
+            .with_columns(pl.col("lengths").cast(pl.List(pl.Utf8)).list.join(","))
             .sort("size", descending=True))
 
 

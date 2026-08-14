@@ -278,3 +278,89 @@ def test_empty_input_is_empty_output_not_an_exception():
     assert pwm.height == 0
     assert motif_logo(pwm).height == 0
     assert motif_scores(motif_logo(pwm)).height == 0
+
+
+# --------------------------------------------------------------------------- the frame sweep
+
+
+def _anchored(kind, mot="RS", seed=1):
+    """Members over lengths 12-16 with `mot` V-anchored, J-anchored, or at a varying offset.
+
+    The alphabet excludes R and S, so the motif cannot arise by chance in the random filler.
+    """
+    rng = np.random.default_rng(seed)
+    alpha = list("ACDEGHIKLMNPQTVY")
+    out = []
+    for L in (12, 13, 14, 15, 16):
+        for _ in range(60):
+            if kind == "V":
+                out.append("CASSL" + mot + "".join(rng.choice(alpha, L - 11)) + "YEQY")
+            elif kind == "J":
+                out.append("CASS" + "".join(rng.choice(alpha, L - 10)) + mot + "YEQY")
+            else:
+                k = int(rng.integers(1, L - 9))
+                out.append("CASS" + "".join(rng.choice(alpha, k)) + mot
+                           + "".join(rng.choice(alpha, L - 10 - k)) + "YEQY")
+    return out
+
+
+def _modal_column_fraction(seqs, c, mot="RS"):
+    import seqtree
+    width = max(map(len, seqs))
+    cols = [seqtree.embed_in_frame(s, width, c).find(mot) for s in seqs]
+    return max(cols.count(v) for v in set(cols)) / len(cols)
+
+
+def test_the_swept_frame_column_aligns_a_v_anchored_motif_that_a_fixed_one_smears():
+    """The headline result: a V-anchored motif needs the block AFTER it, not after residue 3-4.
+
+    "Open the gap after 3-4 residues", "before the last 3-4" and "pad the middle" are each a single
+    point of the frame_scan curve. Fixing one in advance is what breaks a V-anchored motif; sweeping
+    finds the block position that folds the motif to the left and keeps it in one column.
+    """
+    from vdjtools.motif.pwm import frame_depth, frame_scan
+
+    seqs = _anchored("V")
+    scan = frame_scan(seqs)
+    best = int(scan.filter(pl.col("best"))["c"][0])
+    assert best >= 7, f"the block must open after the motif at offset 5-6; got c={best}"
+    assert _modal_column_fraction(seqs, best) == 1.0, "the swept frame did not align the motif"
+    assert _modal_column_fraction(seqs, 4) < 0.3, \
+        "the fixed 'after residue 4' rule unexpectedly aligned it; re-check the construction"
+    assert frame_depth(scan) > 0.4
+
+
+def test_a_j_anchored_motif_also_lands_in_one_column():
+    from vdjtools.motif.pwm import frame_scan
+
+    seqs = _anchored("J")
+    best = int(frame_scan(seqs).filter(pl.col("best"))["c"][0])
+    assert _modal_column_fraction(seqs, best) == 1.0
+
+
+def test_frame_depth_flags_a_metaclonotype_no_single_block_frame_can_align():
+    """A motif at a member-varying offset is the case a column frame cannot represent.
+
+    frame_depth separates anchored (0.47 / 0.35) from not (0.23 / 0.22). It cannot separate "a
+    motif at a varying offset" from "no motif" -- under a column frame those are the same thing --
+    and the docstring says so.
+    """
+    from vdjtools.motif.pwm import frame_depth, frame_scan
+
+    anchored = frame_depth(frame_scan(_anchored("V")))
+    floating = frame_depth(frame_scan(_anchored("float")))
+    assert anchored > floating + 0.15, (anchored, floating)
+    assert _modal_column_fraction(_anchored("float"),
+                                  int(frame_scan(_anchored("float"))
+                                      .filter(pl.col("best"))["c"][0])) < 0.5
+
+
+def test_motif_frame_reports_the_frame_depth():
+    from vdjtools.motif.pwm import frame_depth, frame_scan
+
+    seqs = _anchored("V")
+    fr = motif_frame(_members(seqs), max_lengths=9)
+    assert fr["frame_depth"][0] == pytest.approx(frame_depth(frame_scan(seqs)), abs=1e-9)
+    assert fr["frame_c"][0] == int(frame_scan(seqs).filter(pl.col("best"))["c"][0])
+    # Equal-length members have no gap block, so depth is 0 by definition, not by failure.
+    assert motif_frame(_members(["CASSLGQAYEQYF"] * 5))["frame_depth"][0] == 0.0
