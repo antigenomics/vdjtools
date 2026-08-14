@@ -123,7 +123,9 @@ def test_tcrnet_mixed_locus_scored_per_locus():
     tra = _sample_from_cdr3(
         ["".join(list("CAVRXDDKIIF")[:4] + [r] + list("CAVRXDDKIIF")[5:]) for r in "ACDEF"],
         v="TRAV1-2", j="TRAJ33")
-    res = O.tcrnet(pl.concat([trb, tra]), scope="1,0,0,1")
+    # grouping="none" is the behaviour this test was written to pin: one whole-locus background
+    # per locus. The grouped default is covered by test_motif_graph.py.
+    res = O.tcrnet(pl.concat([trb, tra]), scope="1,0,0,1", grouping="none")
 
     assert set(res[S.LOCUS].unique().to_list()) == {"TRA", "TRB"}
     tra_rows = res.filter(pl.col(S.LOCUS) == "TRA")

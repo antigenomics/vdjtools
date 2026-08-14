@@ -65,6 +65,7 @@ vdjtools = "vdjtools.cli:app"
 [project.optional-dependencies]
 model = []                             # DEPRECATED no-op alias: arda-mapper is a BASE dep since v2.4.0 (the model engine + germline reference ship with a plain `pip install vdjtools`). Kept so existing `vdjtools[model]` pins (e.g. mirpy's) keep resolving.
 overlap = ["scikit-learn"]             # vdjmatch/seqtree are BASE deps since v2.5.0; sklearn is still an extra -- it is only needed by cluster_samples(method="mds") (method="hclust" uses scipy, a base dep) and sc.cluster_eval, and both raise a clear install hint.
+cluster = ["python-igraph", "leidenalg"]  # motif.communities(method="leiden"/"louvain") ONLY. The default method="components" is scipy.sparse.csgraph (a base dep) and method="dbscan" is sklearn (the `overlap` extra above); both cover every shipped preset except `wide`. Modularity communities only differ from connected components on a graph with a giant component, which the TCRnet prefilter removes -- so this stays an extra rather than a base dep, and motif.communities raises a clear install hint without it.
 preprocess = []                        # DEPRECATED no-op alias: seqtree (freq-based error correction) is a BASE dep since v2.5.0.
 sc = ["scikit-learn", "pyyaml", "anndata"]  # Phase 7: single-cell — sklearn for cluster_eval contingency, pyyaml for AIRR Cell export, anndata for the scverse bridge (to_anndata). huggingface_hub is a BASE dep now.
 examples = ["marimo", "matplotlib", "scikit-learn"]  # example notebooks (scipy + huggingface_hub are base deps)

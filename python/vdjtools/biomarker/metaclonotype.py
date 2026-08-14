@@ -3,10 +3,17 @@
 Emerson-style incidence association tests each *exact* public TCRβ. A **metaclonotype**
 instead groups clonotypes whose CDR3s are within an edit scope (default one substitution)
 — optionally requiring the same V and/or J — so a family of near-variants counts as one
-biomarker feature. The fuzzy search is **not reimplemented**: it is delegated to
-:func:`vdjmatch.cluster.overlap` (native ``seqtree`` engine), exactly as
-:mod:`vdjtools.overlap.fuzzy` does. Connected components of the within-scope neighbour
-graph (single-linkage, union-find) become the metaclonotypes.
+biomarker feature. Connected components of the within-scope neighbour graph (single-linkage)
+become the metaclonotypes.
+
+Neither half is reimplemented here: the edges come from :func:`vdjtools.motif.graph.edges`
+(which delegates the fuzzy search to :func:`vdjmatch.cluster.overlap`, native ``seqtree``) and the
+components from ``scipy.sparse.csgraph`` via :func:`vdjtools.motif.cluster.communities`. This
+function is the biomarker-facing name for that pipeline and keeps its original signature.
+
+NOTE: for *motif* discovery use :func:`vdjtools.motif.pipeline.discover` instead. It runs the
+TCRnet prefilter first, which is what keeps the graph from chaining unrelated families together at
+repertoire scale; this function clusters whatever it is given.
 
 Scale: the unique clonotype keys are clustered **once** (not per subject). Partitioning by
 V and/or J means the all-pairs search only ever runs within one gene group, and the native
@@ -44,8 +51,8 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
     Raises:
         ImportError: If vdjmatch is not importable (it is a base dependency).
     """
-    import vdjmatch.cluster as cluster
-
+    from ..motif.cluster import communities
+    from ..motif.graph import edges
 
     group_cols = []
     if match_v and V_CALL in clonotypes.columns:
@@ -55,46 +62,10 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
 
     uniq = (clonotypes.select([JUNCTION_AA, *group_cols])
             .drop_nulls(JUNCTION_AA)
-            .unique(maintain_order=True)
-            .with_row_index("_gid"))
-    n = uniq.height
-    if n == 0:
-        return uniq.drop("_gid").with_columns(pl.Series("meta_id", [], dtype=pl.Int64))
+            .unique(maintain_order=True))
+    if uniq.is_empty():
+        return uniq.with_columns(pl.Series("meta_id", [], dtype=pl.Int64))
 
-    parent = list(range(n))
-
-    def find(x: int) -> int:
-        root = x
-        while parent[root] != root:
-            root = parent[root]
-        while parent[x] != root:  # path compression
-            parent[x], x = root, parent[x]
-        return root
-
-    def union(x: int, y: int) -> None:
-        rx, ry = find(x), find(y)
-        if rx != ry:
-            parent[rx] = ry
-
-    # One native fuzzy-overlap per V/J partition (unique CDR3s within the partition), then
-    # union-find over the returned positional pairs. No partition (CDR3-only) => one pass.
-    groups = uniq.group_by(group_cols, maintain_order=True) if group_cols else [((), uniq)]
-    for _, sub in groups:
-        cdr3s = sub[JUNCTION_AA].to_list()
-        if len(cdr3s) < 2:
-            continue
-        gids = sub["_gid"].to_list()
-        pairs = cluster.overlap(cdr3s, scope=scope, threads=threads)
-        for a, b in zip(pairs["a_idx"].to_list(), pairs["b_idx"].to_list()):
-            union(gids[a], gids[b])
-
-    # Compact-relabel component roots to 0..K-1 in first-seen order.
-    remap: dict[int, int] = {}
-    meta = []
-    for i in range(n):
-        r = find(i)
-        if r not in remap:
-            remap[r] = len(remap)
-        meta.append(remap[r])
-
-    return uniq.drop("_gid").with_columns(pl.Series("meta_id", meta, dtype=pl.Int64))
+    e = edges(uniq, scope=scope, match_v=match_v, match_j=match_j, threads=threads)
+    labels = communities(e, uniq.height, method="components")
+    return uniq.with_columns(pl.Series("meta_id", labels, dtype=pl.Int64))
