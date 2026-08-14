@@ -113,7 +113,21 @@ def _collapse(sample: pl.DataFrame) -> pl.DataFrame:
                        pl.col(COUNT).sum().alias(COUNT)))
 
 
-def _key_exprs(level: str) -> list[pl.Expr]:
+def _paralog_expr(col: str, locus: "str | None") -> pl.Expr:
+    """``strip_allele`` plus the germline-identical-paralog collapse for ``locus``."""
+    e = strip_allele(pl.col(col))
+    if not locus:
+        return e
+    try:
+        from ..model.reference import collapse_paralogs
+
+        m = collapse_paralogs(locus, segment="V" if col == V_CALL else "J")
+    except Exception:            # germline unavailable (no arda) -- grouping still works, just coarser
+        return e
+    return e.replace(m) if m else e
+
+
+def _key_exprs(level: str, locus: "str | None" = None) -> list[pl.Expr]:
     """The group-key expressions for a grouping level (empty for ``"none"``).
 
     V and J are reduced to **gene** resolution for the key. The control repertoires are stored at
@@ -125,9 +139,9 @@ def _key_exprs(level: str) -> list[pl.Expr]:
         return []
     out = []
     if "v" in level:
-        out.append(strip_allele(pl.col(V_CALL)).alias("_gv"))
+        out.append(_paralog_expr(V_CALL, locus).alias("_gv"))
     if "j" in level:
-        out.append(strip_allele(pl.col(J_CALL)).alias("_gj"))
+        out.append(_paralog_expr(J_CALL, locus).alias("_gj"))
     if "l" in level:
         out.append(pl.col(JUNCTION_AA).str.len_chars().cast(pl.Int32).alias("_gl"))
     return out
@@ -151,7 +165,7 @@ class GroupedControl:
     """
 
     def __init__(self, control: pl.DataFrame, *, grouping: str = "vj",
-                 min_control: int = 100) -> None:
+                 min_control: int = 100, locus: "str | None" = None) -> None:
         if grouping not in GROUPINGS:
             raise ValueError(f"grouping must be one of {GROUPINGS}; got {grouping!r}")
         need = [JUNCTION_AA] + ([V_CALL] if "v" in grouping else []) \
@@ -160,6 +174,7 @@ class GroupedControl:
         if missing:
             raise ValueError(f"control is missing {missing} required by grouping={grouping!r}")
         self.control = _productive(control.drop_nulls(JUNCTION_AA), "control")
+        self.locus = locus
         self.grouping = grouping
         self.min_control = min_control
         self._cache: dict[tuple, object] = {}
@@ -171,7 +186,7 @@ class GroupedControl:
     def _level(self, level: str) -> "dict[tuple, list[str]]":
         """``{group key: [cdr3, ...]}`` for one level, computed once."""
         if level not in self._levels:
-            keys = _key_exprs(level)
+            keys = _key_exprs(level, self.locus)
             if not keys:
                 self._levels[level] = {(): self.control[JUNCTION_AA].to_list()}
             else:
@@ -199,7 +214,7 @@ class GroupedControl:
         import seqtree
 
         for level in _BACKOFF[self.grouping]:
-            k = tuple(key[c] for c in ("v", "j", "l") if c in level)
+            k = tuple(key.get(c) for c in ("v", "j", "l") if c in level)
             seqs = self._level(level).get(k, [])
             if len(seqs) < self.min_control and level != "none":
                 continue
@@ -233,10 +248,11 @@ def build_grouped_control(control: "pl.DataFrame | None" = None, *, grouping: st
         from ..motif.pipeline import load_control
 
         control = load_control(species=species, locus=locus, size=size)
-    return GroupedControl(control, grouping=grouping, min_control=min_control)
+    return GroupedControl(control, grouping=grouping, min_control=min_control, locus=locus)
 
 
-def _check_overlap(sample: pl.DataFrame, control: pl.DataFrame, col: str) -> None:
+def _check_overlap(sample: pl.DataFrame, control: pl.DataFrame, col: str,
+                   locus: "str | None" = None) -> None:
     """Raise when the sample and control disagree about gene naming.
 
     A control whose ``v_call`` is allele-resolved (``TRBV19*01``) scored against a gene-level sample
@@ -244,17 +260,26 @@ def _check_overlap(sample: pl.DataFrame, control: pl.DataFrame, col: str) -> Non
     grouping silently does nothing. That is the same class of failure as the ``_gene_idx`` allele
     trap: a wrong answer with no error.
     """
-    gene = lambda df: set(df.select(strip_allele(pl.col(col)))[col].drop_nulls().to_list())  # noqa: E731
+    gene = lambda df: df.select(_paralog_expr(col, locus).alias(col)).drop_nulls(col)  # noqa: E731
     a, b = gene(sample), gene(control)
-    if not a:
+    if not a.height:
         return
-    frac = len(a & b) / len(a)
-    if frac < 0.5:
+    known = set(b[col].unique().to_list())
+    hit = a.filter(pl.col(col).is_in(pl.Series(sorted(known)).implode()))
+    # Fraction of the sample's CLONOTYPES, not of its distinct gene names. A single gene can be a
+    # large share of a repertoire: the control repertoires collapse germline-identical paralogs onto
+    # one representative (they carry TRBV12-4 but not TRBV12-3), and TRBV12-3 alone is 7.3% of a
+    # real sample while being 1 name out of ~50. A name-based check passes and the mass is lost.
+    frac = hit.height / a.height
+    if frac < 0.90:
+        missing = (a.filter(~pl.col(col).is_in(pl.Series(sorted(known)).implode()))
+                   .group_by(col).len().sort("len", descending=True).head(3))
         raise ValueError(
-            f"only {frac:.0%} of the sample's {col} values appear in the control "
-            f"(e.g. sample {sorted(a)[:2]} vs control {sorted(b)[:2]}). Grouping would silently "
-            "fall back to ungrouped. Strip alleles on both sides (io.schema.strip_allele) or pass "
-            "grouping='none'.")
+            f"{1 - frac:.1%} of the sample's clonotypes are in a {col} the control does not "
+            f"contain (worst: {list(zip(missing[col].to_list(), missing['len'].to_list()))}). "
+            "Those groups cannot be calibrated. The usual cause is germline-identical paralogs "
+            "named differently on the two sides -- harmonise them (see io.schema.strip_allele and "
+            "the paralog note in docs/motif.rst) or pass grouping='none'.")
 
 
 def _finish(out: pl.DataFrame) -> pl.DataFrame:
@@ -316,19 +341,45 @@ def _score_grouped(agg, gc: GroupedControl, params, exclude_exact, threads, eval
     group of one clonotype has no within-sample neighbour by construction and is scored anyway
     (degree 0), rather than dropped -- dropping it would bias the surviving set.
     """
-    keys = _key_exprs(gc.grouping)
+    keys = _key_exprs(gc.grouping, getattr(gc, "locus", None))
     if not keys:
         return _score(agg, gc.index_for({}) [0], params, exclude_exact, threads, evalue, seqtree,
                       locus, level="none")
     names = [e.meta.output_name() for e in keys]
     tagged = agg.with_columns(keys)
-    parts = []
+
+    # Resolve, per requested-level group, which level the control can actually serve.
+    served = {}
     for sub in tagged.partition_by(names):
         row = sub.row(0, named=True)
         key = {"v": row.get("_gv"), "j": row.get("_gj"), "l": row.get("_gl")}
-        index, level, _ = gc.index_for(key)
-        parts.append(_score(sub.drop(names), index, params, exclude_exact, threads, evalue,
-                            seqtree, locus, level=level))
+        served[tuple(row[n] for n in names)] = gc.index_for(key)[1]
+
+    # Then score at THAT level on both sides. This is the correctness fix: E = (N_g/M_g)*n_control_g
+    # is only meaningful when N and M describe the same population. Scoring a V-restricted target
+    # against an ungrouped control (which is what a naive backoff does) divides a V-restricted count
+    # by a whole-repertoire count, and the ratio is wrong by that V's frequency -- which made every
+    # clonotype of a control-absent V spuriously significant.
+    parts = []
+    tagged = tagged.with_columns(
+        pl.struct(names).map_elements(lambda s: served[tuple(s[n] for n in names)],
+                                      return_dtype=pl.Utf8).alias("_lvl"))
+    for lvl in tagged["_lvl"].unique().to_list():
+        block = tagged.filter(pl.col("_lvl") == lvl).drop("_lvl")
+        lvl_keys = _key_exprs(lvl, getattr(gc, "locus", None))
+        if not lvl_keys:
+            index, _, _ = gc.index_for({})
+            parts.append(_score(block.drop(names), index, params, exclude_exact, threads,
+                                evalue, seqtree, locus, level="none"))
+            continue
+        lvl_names = [e.meta.output_name() for e in lvl_keys]
+        for sub in block.with_columns(lvl_keys).partition_by(lvl_names):
+            row = sub.row(0, named=True)
+            key = {"v": row.get("_gv"), "j": row.get("_gj"), "l": row.get("_gl")}
+            index, level, _ = gc.index_for(key)
+            parts.append(_score(sub.drop([c for c in set(names + lvl_names)]),
+                                index, params, exclude_exact, threads, evalue,
+                                seqtree, locus, level=level))
     return pl.concat(parts)
 
 
@@ -431,7 +482,7 @@ def _as_grouped(control, grouping: str, locus, species: str, min_control: int,
             for col in (([V_CALL] if "v" in grouping else [])
                         + ([J_CALL] if "j" in grouping else [])):
                 _check_overlap(sample, control, col)
-        return GroupedControl(control, grouping=grouping, min_control=min_control)
+        return GroupedControl(control, grouping=grouping, min_control=min_control, locus=locus)
     if control is not None:
         # A prebuilt seqtree.Index holds sequences and nothing else, so no grouping is possible.
         # Degrade to "none" rather than raising: passing an Index is the released calling
@@ -443,8 +494,8 @@ def _as_grouped(control, grouping: str, locus, species: str, min_control: int,
     if grouping != "none":
         for col in (([V_CALL] if "v" in grouping else [])
                     + ([J_CALL] if "j" in grouping else [])):
-            _check_overlap(sample, frame, col)
-    return GroupedControl(frame, grouping=grouping, min_control=min_control)
+            _check_overlap(sample, frame, col, locus)
+    return GroupedControl(frame, grouping=grouping, min_control=min_control, locus=locus)
 
 
 class _IndexControl(GroupedControl):

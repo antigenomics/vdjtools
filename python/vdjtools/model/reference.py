@@ -501,3 +501,47 @@ def reconcile_olga(model) -> pl.DataFrame:
                 }
             )
     return pl.DataFrame(rows)
+
+
+def collapse_paralogs(locus: str, *, organism: str = "human",
+                      segment: str = "V") -> "dict[str, str]":
+    """Map every gene of ``locus`` onto a representative shared by its germline-identical paralogs.
+
+    Two V genes whose **CDR3-region germline is identical** cannot be told apart from a CDR3, so a
+    junction assigned to one of them could equally have come from the other. Which name an
+    annotator picks is then a convention, and different pipelines pick differently: the
+    ``vdjdb-web-control`` repertoires carry ``TRBV12-4`` and never ``TRBV12-3``, while MiXCR-derived
+    samples carry ``TRBV12-3`` for the same sequences.
+
+    That is not cosmetic. ``TRBV12-3`` alone is 7.3% of a real TCRB repertoire, so scoring such a
+    sample against that control leaves 7.3% of its clonotypes in a V/J group the control has never
+    seen -- and a naive backoff then divides a V-restricted neighbour count by a whole-repertoire
+    control size, making every one of them spuriously enriched.
+
+    Collapsing both sides onto one representative removes the whole class of problem, and loses
+    nothing: the distinction was never recoverable from the CDR3 in the first place.
+
+    Human TRB has 13 such groups, among them ``TRBV12-3/TRBV12-4``,
+    ``TRBV6-2/6-3/6-5/6-6/6-7/6-8`` and ``TRBV11-1/TRBV7-2/7-4/7-6/7-7/7-8/7-9``.
+
+    Args:
+        locus: e.g. ``"TRB"``.
+        organism: Germline organism.
+        segment: ``"V"`` or ``"J"``.
+
+    Returns:
+        ``{gene: representative}``, covering only genes that have a paralog; the representative is
+        the alphabetically first member, so the map is deterministic and idempotent. Genes with no
+        germline twin are absent, so ``m.get(g, g)`` is the intended lookup.
+    """
+    import polars as pl
+
+    g = load_germline(locus, organism=organism).filter(pl.col("segment") == segment)
+    rep = g.sort("allele").group_by("gene").agg(pl.col("sequence").first())
+    out: dict[str, str] = {}
+    for row in rep.group_by("sequence").agg(pl.col("gene").sort()).iter_rows(named=True):
+        genes = row["gene"]
+        if len(genes) > 1:
+            for name in genes:
+                out[name] = genes[0]
+    return out

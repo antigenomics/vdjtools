@@ -242,8 +242,27 @@ def test_incompatible_gene_naming_raises():
     """Genuinely disjoint naming (not mere allele resolution) must be an error, not a silent fallback."""
     ctl = _control_frame()
     sample = _frame(_star(), v="TCRBV19-01")           # Adaptive-style name, no IMGT overlap
-    with pytest.raises(ValueError, match="appear in the control"):
+    with pytest.raises(ValueError, match="the control does not contain"):
         tcrnet(sample, control=ctl, locus="TRB", grouping="vj")
+
+
+def test_the_overlap_guard_is_on_clonotype_mass_not_gene_names():
+    """A single gene can be a large share of a repertoire while being one name out of fifty.
+
+    The control repertoires collapse germline-identical paralogs onto one representative -- they
+    carry TRBV12-4 but not TRBV12-3 -- and TRBV12-3 alone is 7.3% of a real sample. A name-based
+    check passes that (49 of 50 names known) and the mass is silently miscalibrated.
+    """
+    ctl = _control_frame()
+    known = ctl[V_CALL].unique().to_list()
+    # 49 of 50 names shared, but the unknown one carries most of the clonotypes.
+    seqs = _noise(400, seed=41)
+    v = ["TRBV12-3"] * 300 + [known[i % len(known)] for i in range(100)]
+    with pytest.raises(ValueError, match="the control does not contain"):
+        tcrnet(_frame(seqs, v=v), control=ctl, locus="TRB", grouping="vj")
+    # The same sample with the mass inside the control's vocabulary is fine.
+    v_ok = [known[i % len(known)] for i in range(400)]
+    tcrnet(_frame(seqs, v=v_ok), control=ctl, locus="TRB", grouping="v", min_control=10)
 
 
 def test_indel_scope_rejects_a_length_fixing_grouping():

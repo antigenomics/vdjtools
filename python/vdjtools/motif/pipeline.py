@@ -336,3 +336,190 @@ def _demo() -> None:
 
 if __name__ == "__main__":
     _demo()
+
+
+
+def _extend_cohort(fam_keys: pl.DataFrame, samples: dict, *, scope: str, match_v: bool,
+                   match_j: bool, rounds: int, threads: int) -> pl.DataFrame:
+    """Grow cohort families by recruiting within-scope clonotypes from each donor's repertoire.
+
+    Iterative, because a real motif is a chain: in the ankylosing-spondylitis family
+    ``CASSPGLFSTDTQYF`` and ``CASSVGTYSTDTQYF`` are one substitution from a core, but
+    ``CASSVATYSTDTQYF`` is one from ``CASSVGTYSTDTQYF`` and two from every core -- a single
+    non-transitive round cannot reach it. Each round searches the donors against the family as it
+    stands after the previous round.
+
+    Recruits never create edges among themselves, so a round can grow a family but cannot merge two.
+    """
+    import seqtree
+    from vdjmatch.match.scope import search_params
+
+    params = search_params(scope)
+    keys = [c for c, on in ((V_CALL, match_v), (J_CALL, match_j)) if on]
+    cur = fam_keys.select("meta_id", JUNCTION_AA, V_CALL, J_CALL).unique()
+    pool = (pl.concat([df.select(JUNCTION_AA, V_CALL, J_CALL)
+                       .with_columns(pl.lit(str(d)).alias("donor"))
+                       for d, df in samples.items()], how="vertical")
+            .drop_nulls(JUNCTION_AA).unique())
+    found = []
+    for _ in range(max(rounds, 0)):
+        known = set(cur[JUNCTION_AA].to_list())
+        cand = pool.filter(~pl.col(JUNCTION_AA).is_in(pl.Series(sorted(known)).implode()))
+        if cand.is_empty():
+            break
+        cur_g = {tuple(g.row(0, named=True)[k] for k in keys): g
+                 for g in cur.partition_by(keys)} if keys else {(): cur}
+        new_rows = []
+        groups = cand.partition_by(keys) if keys else [cand]
+        for sub in groups:
+            key = tuple(sub.row(0, named=True)[k] for k in keys)
+            ref = cur_g.get(key)
+            if ref is None:
+                continue
+            lab = ref["meta_id"].to_numpy()
+            idx = seqtree.Index.build(ref[JUNCTION_AA].to_list(), alphabet="aa")
+            hits = idx.search_batch(sub[JUNCTION_AA].to_list(), params, threads=threads)
+            for row, hl in zip(sub.iter_rows(named=True), hits):
+                if not hl:
+                    continue
+                best = min(hl, key=lambda h: h.score)
+                new_rows.append((int(lab[best.ref_id]), row[JUNCTION_AA], row[V_CALL],
+                                 row[J_CALL], row["donor"]))
+        if not new_rows:
+            break
+        add = pl.DataFrame(new_rows, orient="row",
+                           schema=[("meta_id", pl.Int64), (JUNCTION_AA, pl.Utf8),
+                                   (V_CALL, pl.Utf8), (J_CALL, pl.Utf8), ("donor", pl.Utf8)])
+        found.append(add)
+        cur = pl.concat([cur, add.select("meta_id", JUNCTION_AA, V_CALL, J_CALL)]).unique()
+    if not found:
+        return pl.DataFrame(schema={"meta_id": pl.Int64, JUNCTION_AA: pl.Utf8, V_CALL: pl.Utf8,
+                                    J_CALL: pl.Utf8, "donor": pl.Utf8})
+    return pl.concat(found).unique(subset=["meta_id", JUNCTION_AA, "donor"])
+
+
+#: Columns of the cohort summary frame.
+COHORT_COLS = ("meta_id", "size", "n_core", "n_donors", "donors", "v_call", "j_call",
+               "lengths", "n_len", "median_q", "best_q", "consensus_len")
+
+
+def discover_cohort(samples, *, control=None, preset: str = "strict", species: str = "human",
+                    locus: str | None = None, min_donors: int = 2, min_size: int = 3,
+                    alpha: float | None = None, min_degree: int | None = None,
+                    top_n: int | None = None, method: str | None = None, extend: bool = True,
+                    extend_rounds: int | None = None,
+                    threads: int = 0) -> "tuple[pl.DataFrame, pl.DataFrame]":
+    """Find metaclonotypes **recurrent across a cohort**, one donor at a time.
+
+    This is the right entry point for a *public* motif, and it is not the same computation as
+    running :func:`discover` on a pooled cohort. Pooling is actively wrong here, and measurably so:
+    the TCRnet expectation ``E = (N_g/M_g)*n_control_g`` scales with the size of the sample being
+    scored, so pooling 26 donors into one pseudo-repertoire inflates ``E`` for every clonotype at
+    once. Measured on the ankylosing-spondylitis cohort, the canonical TRBV9/TRBJ2-3 motif's
+    ``CASSVGLYSTDTQYF`` has within-pool degree 20 against ``E = 12.7`` -- p = 0.035, dead on arrival
+    after correction over 3.6M clonotypes. Scored **per donor** against a healthy control the same
+    clonotype reaches ``q = 5.2e-6`` in one donor and ``q = 9e-6`` in another.
+
+    So: score each donor separately at the scale TCRnet was designed for, take that donor's cores,
+    then pool the cores (a few hundred to a few thousand per donor, not millions) and cluster those.
+    A family's evidence is then **how many donors independently contributed a core to it**, which is
+    exactly the public-motif signal, and the multiple-testing burden stays per donor.
+
+    Args:
+        samples: ``{donor: frame}``, or a single frame carrying a ``donor`` column.
+        control: Background for the per-donor TCRnet — a
+            :class:`~vdjtools.overlap.tcrnet.GroupedControl` (build it **once**, it is reused across
+            every donor), a control frame, or ``None`` to load the matched healthy repertoire.
+            NOTE: this should be a *healthy control cohort*, not the case cohort itself.
+        preset: Discovery preset for the per-donor scoring and the graph.
+        species: Species for the default control.
+        locus: Force a single locus.
+        min_donors: Keep only families to which at least this many donors contributed a core.
+        min_size: Keep only families with at least this many distinct clonotypes.
+        alpha, min_degree, top_n, method: Override the preset per donor / for the clustering.
+        extend: Recruit within-scope clonotypes from the donors' repertoires into each family.
+        extend_rounds: Override the preset's round count. Rounds are **iterative** -- a real motif
+            is a chain, and one non-transitive round cannot reach a member two substitutions out.
+        threads: Worker threads.
+
+    Returns:
+        ``(members, summary)``. ``members`` carries ``meta_id``, the clonotype key, ``donor`` and
+        that donor's ``q_value``; ``summary`` is :data:`COHORT_COLS`, sorted by ``n_donors``
+        descending then ``best_q``.
+
+    Raises:
+        ValueError: If ``samples`` is a frame without a ``donor`` column.
+    """
+    from ..overlap.tcrnet import GroupedControl, build_grouped_control
+    from .cluster import communities
+    from .graph import edges
+
+    p = _presets.get(preset)
+    method = method if method is not None else p.method
+    alpha = alpha if alpha is not None else p.alpha
+    min_degree = min_degree if min_degree is not None else p.min_degree
+
+    if isinstance(samples, pl.DataFrame):
+        if "donor" not in samples.columns:
+            raise ValueError("a single frame must carry a 'donor' column; or pass {donor: frame}")
+        samples = {d: samples.filter(pl.col("donor") == d)
+                   for d in samples["donor"].unique().to_list()}
+    if not isinstance(control, GroupedControl):
+        control = build_grouped_control(control, grouping=p.grouping, locus=locus or "TRB",
+                                        species=species)
+
+    from ..overlap.tcrnet import tcrnet
+
+    per_donor = []
+    for donor, df in samples.items():
+        scored = tcrnet(_gene_level(df), control=control, scope=p.scope, locus=locus,
+                        species=species, grouping=p.grouping, threads=threads)
+        keep = (scored.sort("p_enrichment").head(top_n) if top_n is not None
+                else scored.filter((pl.col(p.by) < alpha) & (pl.col("n_neighbors") >= min_degree)))
+        if keep.height:
+            per_donor.append(keep.select(JUNCTION_AA, V_CALL, J_CALL, "q_value", "p_enrichment")
+                             .with_columns(pl.lit(str(donor)).alias("donor")))
+    if not per_donor:
+        empty = pl.DataFrame(schema={c: pl.Utf8 for c in ("meta_id", JUNCTION_AA, "donor")})
+        return empty, pl.DataFrame(schema={c: pl.Utf8 for c in COHORT_COLS})
+
+    cores = pl.concat(per_donor)
+    uniq = cores.select(JUNCTION_AA, V_CALL, J_CALL).unique(maintain_order=True)
+    e = edges(uniq, scope=p.scope, match_v=p.match_v, match_j=p.match_j, threads=threads)
+    uniq = uniq.with_columns(pl.Series("meta_id", communities(e, uniq.height, method=method,
+                                                              resolution=p.resolution),
+                                       dtype=pl.Int64))
+    members = (cores.join(uniq, on=[JUNCTION_AA, V_CALL, J_CALL])
+               .with_columns(pl.lit("core").alias("member_role")))
+    if extend and p.extend_rounds:
+        rec = _extend_cohort(members, samples, scope=p.scope, match_v=p.match_v,
+                             match_j=p.match_j, rounds=extend_rounds or p.extend_rounds,
+                             threads=threads)
+        if rec.height:
+            members = pl.concat([members,
+                                 rec.with_columns(pl.lit(None, pl.Float64).alias("q_value"),
+                                                  pl.lit(None, pl.Float64).alias("p_enrichment"),
+                                                  pl.lit("extended").alias("member_role"))],
+                                how="diagonal")
+
+    summary = (members
+               .with_columns(pl.col(JUNCTION_AA).str.len_chars().alias("_len"))
+               .group_by("meta_id")
+               .agg(pl.col(JUNCTION_AA).n_unique().cast(pl.UInt32).alias("size"),
+                    pl.col("donor").n_unique().cast(pl.UInt32).alias("n_donors"),
+                    pl.col("donor").unique().sort().alias("donors"),
+                    pl.col(V_CALL).mode().first().alias(V_CALL),
+                    pl.col(J_CALL).mode().first().alias(J_CALL),
+                    pl.col("_len").unique().sort().alias("lengths"),
+                    pl.col("_len").n_unique().cast(pl.UInt32).alias("n_len"),
+                    pl.col(JUNCTION_AA).filter(pl.col("member_role") == "core")
+                    .n_unique().cast(pl.UInt32).alias("n_core"),
+                    pl.col("q_value").median().alias("median_q"),
+                    pl.col("q_value").min().alias("best_q"),
+                    pl.col("_len").mode().first().cast(pl.Int32).alias("consensus_len"))
+               .filter((pl.col("n_donors") >= min_donors) & (pl.col("size") >= min_size))
+               .with_columns(pl.col("lengths").cast(pl.List(pl.Utf8)).list.join(","),
+                             pl.col("donors").cast(pl.List(pl.Utf8)).list.join(","))
+               .sort(["n_donors", "best_q"], descending=[True, False]))
+    members = members.join(summary.select("meta_id"), on="meta_id", how="semi")
+    return members, summary.select(list(COHORT_COLS))

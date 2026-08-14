@@ -28,6 +28,7 @@ _EXPORTS = {
     "params": "presets",
     "table": "presets",
     "discover": "pipeline",
+    "discover_cohort": "pipeline",
     "summarize": "pipeline",
     "load_control": "pipeline",
     "motif_frame": "pwm",
