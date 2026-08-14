@@ -154,6 +154,32 @@ format-conversion fixtures live there — pull them over when a phase needs them
   codons pins a codon the optimum would have trimmed), and bounding the codon DP by 1.0 in
   branch-and-bound prunes nothing — the insertion chain costs ~0.4/nt, so the cutoff sits six orders
   of magnitude too high.
+- **Phase 16 (`feature/motif-graph`) — metaclonotypes + motif logos.** `vdjtools.motif`: discovery
+  (TCRnet prefilter -> V/J-partitioned graph -> communities, named presets), PWM statistics, VDJdb
+  interop, logo panel + gallery, `vdjtools motif` CLI, `docs/motif.rst`, two marimo apps. Facts not
+  to re-derive:
+  - The background must be a **(V,J,L) mixture over the members' own weights**, not a plurality-V/J
+    lookup. On VDJdb's `H.B.GILGFVFTL.1` (16 J genes, plurality 30.4%) the plurality match puts
+    **5.171 bits** of fake selection on J-templated columns against **0.142** for the mixture. The
+    same mixture makes `q[j,gap] == f[j,gap]` exactly, so a gap column cannot look enriched.
+  - **VDJdb's `I.norm` is a cross-entropy, not a divergence**: `D_KL = log2(20)*(2*I.norm + I - 1)`.
+    Its `freq` does not sum to 1 per column (9.68% truncated by an inner join) — **never
+    renormalise**, the dropped cells are the maximally enriched letters. `csz` is release-dependent
+    (1,054 vs 662); `v.end`/`j.start` are **aa** in `cluster_members.txt` but **nt** in the controls.
+  - The frame column is **swept**, not fixed: a V-anchored motif lands in ONE column at the swept
+    `c` (100% of members) and five at the fixed "gap after residue 3-4" rule (20%). A motif at a
+    member-varying offset is unrepresentable by any single-block frame — `frame_depth` flags it, and
+    the fix belongs in seqtree/vdjmatch (note left at `~/vcs/code/vdjmatch/INTEROP-vdjtools.md`).
+  - **Two shipped `tcrnet` defects fixed**: no V/J grouping (E used a global N/M; the length ratio
+    alone moves 2.2-fold from L=11 to L=18), and `E=0` on an empty control ball made
+    `poisson.sf(k-1,0)==0`, i.e. every such clonotype maximally significant. Default `grouping` is
+    now `"vj"`; `grouping="none"` reproduces old numbers.
+  - **A within-donor differential (`parent`) background is depth-sensitive.** Influenza day 5 raw:
+    43 metaclonotypes vs 7 in a replicate control; depth-matched: 10 vs 11 — no excess. Always
+    depth-match, always run a replicate negative control. TBE donor IZ survives both (day15 2,
+    day60 4, control 0, with the control the *deeper* library). VDJdb epitope purity 0.919 vs 0.334
+    shuffled; the AS/B27 TRBV9/TRBJ2-3 motif is recovered de novo (19 members).
+  - Handoff for porting to mirpy: `METACLONOTYPE-LOGOS.md`.
 - No emoji anywhere in the repo (v3.6.0); the old `⛔`/`⚠` markers are `WARNING:` / `NOTE:`.
 - `ruff check .` is green as of v3.6.1, with `[tool.ruff.lint]` ignoring only `E702`/`E741`/`E731`
   (house style). Keep it green so a real finding is not buried in style hits. `ruff format` is NOT

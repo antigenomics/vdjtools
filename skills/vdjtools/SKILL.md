@@ -299,6 +299,58 @@ co-occurrence), **`vaccination_tracking`** (YFV/flu/TBEV clonotype dynamics + re
 **`aging`** (cohort-streaming diversity / clone-size / spectratype vs age), **`ankspond_motif`**
 (AS27 TRBV9 motif, disease-vs-B27-carriage). Local-first data (`./` → `~/hf/` → HuggingFace).
 
+### vdjtools.motif
+
+Metaclonotypes (convergent clonotype families) and the position weight matrices that describe them.
+Three stages, each usable alone: **discovery** (`graph`/`cluster`/`pipeline`/`presets`),
+**statistics** (`pwm`), **rendering** (`plot`). `vdjdb` reads/writes VDJdb's own motif dialect.
+
+- **`discover(sample, *, preset="indel", control=None, species="human", locus=None, method=None,
+  alpha=None, min_degree=None, top_n=None, min_size=None, extend=True, threads=0)`** ->
+  `(members, summary)`. TCRnet prefilter -> `edges` -> `communities` -> one extension round -> size
+  filter. Presets: `strict` (V/J/length fixed, Hamming-1), `indel` (default; Levenshtein-1, lengths
+  may differ), `wide` (2 substitutions, Leiden -- needs `pip install 'vdjtools[cluster]'`),
+  `legacy_vdjdb` (**avoid**; reproduces VDJdb's algorithm, which has no V/J constraint and an
+  uncorrected p). `presets.table()` prints them all.
+- **`edges(clonotypes, *, scope="1,0,0,1", match_v=True, match_j=True, threads=0)`** -- neighbour
+  pairs, V/J-partitioned, delegated to `vdjmatch.cluster.overlap`. `dist` is null above one total
+  edit rather than a substitution count pretending to be a distance. NOTE: no `same_length` option --
+  a substitution-only scope is length-matched by construction, and adding L to the partition key was
+  measured to give an identical edge set for 5x the wall-clock.
+- **`communities(edges, n_nodes, *, method="components", resolution=1.0, seed=0, ...)`** --
+  scipy connected components / leiden / louvain / sklearn DBSCAN.
+- **`motif_frame(members, *, weight="uniform", c=None, max_lengths=5)`** -- embeds members into a
+  common column frame via `seqtree.embed_in_frame`, with `c` **swept** (`frame_scan`) rather than
+  fixed. Also returns `frame_depth`: how well any single-block frame fits at all.
+- **`motif_pwm(frame, *, background, species, locus, kappa=1.0, control=, model=, parent=)`** --
+  `background` is **required, no default**: `"control"` / `"model"` / `"parent"` or a frame.
+- **`motif_logo(pwm, *, alpha=20.0, fdr=0.05, ic_min_neff=5.0)`**, `motif_columns`, `motif_scores`,
+  `germline_source(frame)`, `infer_boundaries(frame, model)`.
+- **`plot_logo(logo, ax, height_col=)`**, `plot_motif_panel(logo, *, meta=, source=)`,
+  `plot_motif_gallery(logo, scores, *, sort_by="d_js_mean", ncols=4, nrows=3, page=0)`. matplotlib
+  is a lazy import behind the `examples` extra.
+- **`load_cluster_members`, `from_vdjdb_pwm`, `to_vdjdb_pwm`** -- VDJdb interop.
+- CLI: `vdjtools motif presets|discover|logo`.
+
+Measured facts worth not re-deriving:
+- The background must be a **mixture over the members' own (V,J,L) strata**, not a lookup on the
+  plurality V/J. On VDJdb's own `H.B.GILGFVFTL.1` (16 J genes, plurality 30.4%) the plurality match
+  puts **5.171 bits** of fake selection on the J-templated columns; the mixture gives **0.142**.
+  The mixture also makes `q[j,gap] == f[j,gap]` exactly, so a gap column can never look enriched.
+- **VDJdb's `I.norm` is a cross-entropy, not a divergence.** `D_KL = log2(20)*(2*I.norm + I - 1)`,
+  verified on all 13 columns of that cluster. Its `freq` also does not sum to 1 per column (9.68% of
+  columns truncated) -- **do not renormalise**, the dropped cells are the enriched letters.
+- The frame column must be **swept**: a V-anchored motif lands in ONE column at the swept `c` and in
+  five at the fixed "gap after residue 3-4" rule (100% vs 20% of members).
+- WARNING: a within-donor differential (`parent`) background is **depth-sensitive**. Raw, influenza
+  day 5 gives 43 metaclonotypes against 7 in a replicate control; depth-matched, 10 against 11.
+  Always depth-match and always run a replicate negative control.
+- WARNING: members are edit-connected **by construction**, so the per-letter binomial and the
+  entropy correction are anti-conservative. `q_value` sets glyph emphasis, not inference; the
+  inferential test is `tcrnet`/`alice`.
+
+Handoff for porting this to mirpy: `METACLONOTYPE-LOGOS.md` at the repo root.
+
 ## Conventions
 - **arda germline is the single source of germline truth** — resolve V/D/J germline + CDR3 anchors
   by allele name via `model.reference`. Never mix germline sources within a model.
