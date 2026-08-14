@@ -194,6 +194,19 @@ format-conversion fixtures live there — pull them over when a phase needs them
     Read it against the control (`hla_enrichment`); the old permutation-null framing is superseded.
   - "metaclonotype" is **"paratope motif"** repo-wide since 3.8.0, `meta_id` -> `motif_id`,
     `biomarker.metaclonotypes` -> `paratope_motifs`, `--meta-id` -> `--motif-id`. No aliases.
+  - **TBE and influenza, measured 2026-08-15 — do not re-derive.** VDJdb holds **zero TBEV
+    records**, so no VDJdb-based test can ever name the TBE response; the deliverable there is the
+    motifs themselves. Depth-matched day-15-vs-day-0 discovery with a day0-vs-day0 replicate as the
+    negative control: donor **IZ 12 families (size>=5) against 1**, **NF 10 against 2** -- a real,
+    replicate-controlled response; Mst 0/0, TA 1/3, YB 0/0. The IZ/NF families are 11-17 members
+    each, several V/J, 3 lengths apiece, and nothing in them reaches per-letter q<0.05: TBE at day
+    15 is many small private families, not one public motif.
+    Influenza `airr_flu_vac` has **one donor (YB), typed A*03:02 / A*31:01 / B*18:01** -- a
+    haplotype essentially absent from VDJdb: **0** of its matched clonotypes hit a donor-presentable
+    epitope against 0.1% in the control. Correctly, GILGFVFTL (A*02:01, VDJdb's best-covered flu
+    epitope) comes out **depleted** in it, log2 OR -0.90 at day 5 and -1.23 at day 12 -- the test's
+    specificity on a real HLA-mismatched donor. Depth-matched day 5 vs day 0 gives 9 families
+    against 7 in the replicate control, so there is no expansion excess to find either.
   - Handoff for porting to mirpy: `PARATOPE-MOTIF-LOGOS.md` (now also covers `plot_graph` /
     `plot_motif_tree` / `enrich`).
 - No emoji anywhere in the repo (v3.6.0); the old `⛔`/`⚠` markers are `WARNING:` / `NOTE:`.

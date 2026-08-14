@@ -50,6 +50,24 @@ SCHEMA: dict[str, pl.DataType] = {
 #: Column names in canonical order.
 COLUMNS: list[str] = list(SCHEMA)
 
+#: An amino-acid junction the search engines can index: the 20 residues and nothing else.
+#: A ``_`` (out of frame) or ``*`` (stop codon) aborts ``seqtree.Index.build``/``search_batch``
+#: with ``invalid symbol``, and real repertoires carry thousands of them -- 16,650 in one
+#: 600k-clonotype influenza library. Filter with :func:`productive_only` before any search.
+PRODUCTIVE_AA = r"^[ACDEFGHIKLMNPQRSTVWY]+$"
+
+
+def productive_only(df: pl.DataFrame, col: str = JUNCTION_AA, what: str = "",
+                    *, warn: bool = True) -> pl.DataFrame:
+    """Drop rows whose amino-acid junction is not indexable, warning once with the count."""
+    keep = df.filter(pl.col(col).str.contains(PRODUCTIVE_AA))
+    dropped = df.height - keep.height
+    if dropped and warn:
+        import warnings
+        warnings.warn(f"dropped {dropped:,} non-productive {what or col} junction(s) "
+                      "(stop codon, out of frame, or ambiguous residue)", stacklevel=2)
+    return keep
+
 
 def column_names(df: "pl.DataFrame | pl.LazyFrame") -> list[str]:
     """Column names of an eager **or** lazy frame.

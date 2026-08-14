@@ -39,7 +39,7 @@ import re
 import numpy as np
 import polars as pl
 
-from ..io.schema import JUNCTION_AA, J_CALL, V_CALL
+from ..io.schema import JUNCTION_AA, J_CALL, V_CALL, productive_only
 
 #: Columns carried from the database side onto every hit, when present.
 DB_META = ("epitope", "antigen_gene", "antigen_species", "mhc_a", "mhc_b", "mhc_class",
@@ -162,8 +162,8 @@ def annotate(query: pl.DataFrame, db: pl.DataFrame, *, scope: str = "1,0,0,1",
 
     # Non-productive junctions (`_`, `*`, ambiguous residues) abort the seqtree index build with
     # "invalid symbol"; drop them on both sides rather than let a real repertoire fail at read 55.
-    q = _productive(query, junction_col, "query").with_row_index("_qi")
-    d = _productive(d, db_junction, "database").with_row_index("_di")
+    q = productive_only(query, junction_col, "query").with_row_index("_qi")
+    d = productive_only(d, db_junction, "database").with_row_index("_di")
     pairs = (overlap(q[junction_col].to_list(), d[db_junction].to_list(),
                      scope=scope, threads=threads) if q.height and d.height else
              pl.DataFrame(schema={"a_idx": pl.UInt32, "b_idx": pl.UInt32,
@@ -185,19 +185,6 @@ def _gene(col: str) -> pl.Expr:
     return pl.col(col).str.split("*").list.first().str.split(",").list.first()
 
 
-#: Amino-acid junctions the search engine can index: the 20 residues and nothing else.
-_PRODUCTIVE = r"^[ACDEFGHIKLMNPQRSTVWY]+$"
-
-
-def _productive(df: pl.DataFrame, col: str, what: str) -> pl.DataFrame:
-    """Drop non-productive junctions, warning once with the count."""
-    keep = df.filter(pl.col(col).str.contains(_PRODUCTIVE))
-    dropped = df.height - keep.height
-    if dropped:
-        import warnings
-        warnings.warn(f"annotate: dropped {dropped:,} non-productive {what} junction(s) "
-                      "(stop codon, out of frame, or ambiguous residue)", stacklevel=3)
-    return keep
 
 
 def collapse_families(hits: pl.DataFrame, *, scope: str = "1,0,0,1", match_v: bool = True,

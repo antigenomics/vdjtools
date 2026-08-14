@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from ..io.schema import COUNT, FREQ, JUNCTION_AA, J_CALL, V_CALL, strip_allele
+from ..io.schema import COUNT, FREQ, JUNCTION_AA, J_CALL, V_CALL, productive_only, strip_allele
 from . import presets as _presets
 
 #: HuggingFace dataset holding the control repertoires, and the sub-path of the V/J-annotated build.
@@ -116,6 +116,9 @@ def _extend(cores: pl.DataFrame, labels: np.ndarray, rest: pl.DataFrame, *,
     """
     if rest.is_empty() or not rounds:
         return rest.head(0).with_columns(pl.Series("motif_id", [], dtype=pl.Int64))
+    rest = productive_only(rest, JUNCTION_AA, "extension candidate")
+    if rest.is_empty():
+        return rest.with_columns(pl.Series("motif_id", [], dtype=pl.Int64))
 
     import seqtree
     from vdjmatch.match.scope import search_params
@@ -329,7 +332,7 @@ def _demo() -> None:
     got = set(members.filter(pl.col("motif_id") == top["motif_id"])[JUNCTION_AA].to_list())
     assert got <= set(motif), f"unrelated clonotypes joined the motif: {got - set(motif)}"
     assert len(got) >= 5, f"only {len(got)} of 8 motif members recovered"
-    assert top["lengths"] == [13] and top["n_v"] == 1
+    assert top["lengths"] == "13" and top["n_v"] == 1   # comma-joined string, not a list
     assert summary["size"].sum() == members.height
     print(f"discover: {summary.height} paratope motif(s), top has {top['size']} members")
 
@@ -357,10 +360,14 @@ def _extend_cohort(fam_keys: pl.DataFrame, samples: dict, *, scope: str, match_v
     params = search_params(scope)
     keys = [c for c, on in ((V_CALL, match_v), (J_CALL, match_j)) if on]
     cur = fam_keys.select("motif_id", JUNCTION_AA, V_CALL, J_CALL).unique()
-    pool = (pl.concat([df.select(JUNCTION_AA, V_CALL, J_CALL)
-                       .with_columns(pl.lit(str(d)).alias("donor"))
-                       for d, df in samples.items()], how="vertical")
-            .drop_nulls(JUNCTION_AA).unique())
+    # The donor repertoires are raw here, unlike the cores, which came through tcrnet's filter.
+    # One `_` or `*` aborts seqtree's search_batch outright -- 16,650 of them in a single 600k
+    # influenza library -- so the pool has to be filtered before it is ever queried.
+    pool = productive_only(
+        pl.concat([df.select(JUNCTION_AA, V_CALL, J_CALL)
+                   .with_columns(pl.lit(str(d)).alias("donor"))
+                   for d, df in samples.items()], how="vertical").drop_nulls(JUNCTION_AA),
+        JUNCTION_AA, "cohort extension pool").unique()
     found = []
     for _ in range(max(rounds, 0)):
         known = set(cur[JUNCTION_AA].to_list())

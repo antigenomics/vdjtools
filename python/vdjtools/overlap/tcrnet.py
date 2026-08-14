@@ -68,7 +68,8 @@ import polars as pl
 from scipy.stats import poisson
 
 from ..biomarker.stats import fdr_bh
-from ..io.schema import JUNCTION_AA, COUNT, J_CALL, LOCUS, V_CALL, add_locus, strip_allele
+from ..io.schema import (JUNCTION_AA, COUNT, J_CALL, LOCUS, V_CALL, add_locus, productive_only,
+                         strip_allele)
 
 _COLS = [JUNCTION_AA, V_CALL, J_CALL, COUNT, "n_neighbors", "n_control", "E",
          "p_enrichment", "q_value", "p_any", LOCUS, "grouping_used", "n_control_group"]
@@ -92,17 +93,9 @@ _BACKOFF = {
 #: :func:`seqtree.control.sanitize`'s rule, applied to both sides so target and control share one
 #: background law -- and also a hard requirement, since ``seqtree.Index.build`` rejects the symbols
 #: outright. Real cohorts carry them: the influenza control below fails without this.
-_PRODUCTIVE = r"^[ACDEFGHIKLMNPQRSTVWY]+$"
-
-
 def _productive(df: pl.DataFrame, what: str) -> pl.DataFrame:
     """Drop non-productive junctions, warning once with the count."""
-    keep = df.filter(pl.col(JUNCTION_AA).str.contains(_PRODUCTIVE))
-    dropped = df.height - keep.height
-    if dropped:
-        warnings.warn(f"tcrnet: dropped {dropped:,} non-productive {what} junction(s) "
-                      "(stop codon, out of frame, or ambiguous residue)")
-    return keep
+    return productive_only(df, JUNCTION_AA, f"tcrnet {what}")
 
 
 def _collapse(sample: pl.DataFrame) -> pl.DataFrame:

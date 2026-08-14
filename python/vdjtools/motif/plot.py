@@ -264,7 +264,11 @@ def plot_motif_panel(logo: pl.DataFrame, *, meta: "dict | None" = None,
         if m.get("min_q_value") is not None:
             sub.append(f"TCRnet q = {float(m['min_q_value']):.1e}")
         if m.get("lengths") is not None:
-            sub.append("len " + ",".join(str(x) for x in m["lengths"]))
+            # summarize() emits `lengths` comma-joined so the frame writes to TSV; joining a
+            # string character by character turns "13" into "1,3".
+            lens = m["lengths"]
+            sub.append("len " + (lens if isinstance(lens, str)
+                                 else ",".join(str(x) for x in lens)))
         if m.get("epitope"):
             sub.append(f"{m['epitope']}" + (f" ({m['mhc_a']})" if m.get("mhc_a") else ""))
         title = head
@@ -717,10 +721,17 @@ def _leaf_label(mid, meta: dict, scores: pl.DataFrame, kind: str) -> str:
         return v
     if kind == "vj":
         return f"{v}/{meta.get('j_call') or '?'}"
+    # `summarize()` emits `lengths` comma-joined so the frame writes to TSV, but a caller may hand
+    # us a real list. Taking min/max of the string form gives "L,-3", which is how this was found.
     lens = meta.get("lengths")
-    span = (f"L{min(lens)}-{max(lens)}" if lens is not None and len(lens) > 1
-            else f"L{lens[0]}" if lens is not None and len(lens) else
-            f"L{int(scores.filter(pl.col('motif_id') == mid)['width'][0])}")
+    if isinstance(lens, str):
+        lens = [int(x) for x in lens.split(",") if x.strip().isdigit()]
+    elif lens is not None:
+        lens = [int(x) for x in lens]
+    if lens:
+        span = f"L{min(lens)}-{max(lens)}" if len(lens) > 1 else f"L{lens[0]}"
+    else:
+        span = f"L{int(scores.filter(pl.col('motif_id') == mid)['width'][0])}"
     return f"{v} {span}"
 
 

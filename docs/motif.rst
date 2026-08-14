@@ -350,6 +350,17 @@ silently wrong.
 :func:`~vdjtools.motif.enrich.hla_enrichment` gives the single 2x2 read-out: of the units that
 matched anything, what fraction landed on donor-presentable epitopes, sample versus control.
 
+Before running it, check that the database can answer the question. VDJdb holds **zero TBEV
+records**, so no amount of statistics will name a tick-borne-encephalitis vaccine response through
+it -- and a donor whose HLA is unrepresented is the same problem one level down. The influenza
+cohort's single donor is typed A\*03:02 / A\*31:01 / B\*18:01, and **none** of its matched
+clonotypes land on an epitope it could present (against 0.1% for the control repertoire). What the
+test does say about that donor is the right thing: ``GILGFVFTL``, VDJdb's best-covered influenza
+epitope and HLA-A\*02:01-restricted, comes out **depleted**, log2 OR -0.90 at day 5 and -1.23 at
+day 12. Where the database is blind, the deliverable is the motifs themselves -- discovery,
+depth-matched against the donor's own day 0, with a day0-versus-day0 replicate as the negative
+control (TBE donors IZ and NF: 12 families against 1 and 10 against 2).
+
 The test discriminates, which is the property that makes it worth running. On yellow-fever day-15
 paratope motifs the LLWNGPMAV response comes out at ``q = 7.3e-11``. On the same donors' baseline
 -- ten TBE-cohort day-0 repertoires, no expansion to find -- it returns nothing: median

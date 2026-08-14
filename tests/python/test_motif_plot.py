@@ -217,3 +217,24 @@ def test_the_tree_needs_something_to_compare(rep):
     logo = _logo(rep)
     with pytest.raises(ValueError, match="at least two"):
         plot_motif_tree(logo, motif_scores(logo))
+
+
+def test_leaf_labels_read_the_comma_joined_lengths_summarize_emits(rep, families):
+    """`summarize()` joins `lengths` into a string so the frame writes to TSV; min/max of the
+    string form spells "L,-3", which is what a leaf label looked like before this."""
+    from vdjtools.motif.plot import _leaf_label
+    sc = pl.DataFrame({"motif_id": [0], "consensus": ["CASSLGQAYEQYF"], "width": [13]})
+    assert _leaf_label(0, {"v_call": "TRBV19", "lengths": "11,12,13"}, sc, "v_len") \
+        == "TRBV19 L11-13"
+    assert _leaf_label(0, {"v_call": "TRBV19", "lengths": [13]}, sc, "v_len") == "TRBV19 L13"
+    assert _leaf_label(0, {"v_call": "TRBV19", "lengths": "13"}, sc, "v_len") == "TRBV19 L13"
+    assert _leaf_label(0, {"v_call": "TRBV19"}, sc, "v_len") == "TRBV19 L13"
+
+
+def test_the_panel_header_does_not_split_a_length_string_into_digits(rep):
+    lg = _logo(rep)
+    fig = plot_motif_panel(lg, meta={"v_call": "TRBV19", "lengths": "13"})
+    texts = [t.get_text() for t in fig.texts]
+    assert any("len 13" in t for t in texts), texts
+    assert not any("len 1,3" in t for t in texts), texts
+    plt.close(fig)
