@@ -181,8 +181,8 @@ Three choices worth stating:
 - **Miller-Madow on the observed support, not Schneider.** Classic ``(K-1)/(2 ln2 n)`` with ``K=20``
   removes 2.741 of 4.322 bits from *every* column at ``n = 5`` -- including a perfectly conserved
   one -- which erases the panel at exactly the size VDJdb releases clusters. ``ic`` is null below
-  ``n_eff = 20``, because the observed-support form under-corrects there and one member must not
-  draw a full-height column.
+  ``n_eff = 5`` -- VDJdb's own release threshold -- because the observed-support form
+  under-corrects there and one member must not draw a full-height column.
 - **The foreground is shrunk toward the background before the log-ratio.** At ``n_eff = 9`` a single
   observed residue against ``q = 0.002`` falls from 0.644 bits to 0.149. Without this, and with the
   ``1e-6`` background floor the reference implementation used, one sequence could draw 19.93 bits --

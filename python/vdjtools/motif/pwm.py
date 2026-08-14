@@ -39,7 +39,8 @@ height, replacing the arbitrary ``1e-6`` floor that let a single rare residue dr
 ``(K-1)/(2 ln2 n)`` removes 2.74 of 4.32 bits from *every* column including a perfectly conserved
 one. The Miller-Madow form on the *observed* support charges nothing for a conserved column and
 0.29 bits for a three-letter one. It under-corrects at very small ``n``, so ``ic`` is emitted as
-null below ``ic_min_neff``: a one-member cluster must not draw a full-height column.
+null below ``ic_min_neff`` (default 5, matching VDJdb's own ``csz >= 5`` release threshold): a
+one-member cluster must not draw a full-height column.
 
 WARNING: members of a metaclonotype are edit-scope connected **by construction**, so they are not
 independent draws. Both the entropy correction and the per-letter binomial here are therefore
@@ -488,7 +489,7 @@ def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
 
 
 def motif_logo(pwm: pl.DataFrame, *, alpha: float = 20.0, fdr: float = 0.05,
-               ic_min_neff: float = 20.0) -> pl.DataFrame:
+               ic_min_neff: float = 5.0) -> pl.DataFrame:
     """Letter heights, column scores and per-letter significance.
 
     Args:
@@ -501,8 +502,11 @@ def motif_logo(pwm: pl.DataFrame, *, alpha: float = 20.0, fdr: float = 0.05,
             from 0.644 bits to 0.149.
         fdr: Benjamini-Hochberg level for the per-letter binomial. Sets ``supported``.
         ic_min_neff: Below this effective column count ``ic`` and ``h_ic`` are null. The
-            observed-support entropy correction under-corrects at small ``n``, and a one-member
-            cluster would otherwise draw a full 4.32-bit column.
+            observed-support entropy correction under-corrects at small ``n`` -- at ``n = 1`` every
+            column has ``K_obs = 1``, so the correction is 0 and one sequence would draw a full
+            4.32-bit column. The default 5 matches VDJdb's own release threshold (``csz >= 5``) and
+            the presets' ``min_size``; it was 20 in the first cut, which silently blanked the
+            information panel of a real 19-member family.
 
     Returns:
         ``pwm`` plus ``freq_res, bg_freq_res, freq_shrunk, log2_ratio, ic, h_ic, h_sel, jsd,

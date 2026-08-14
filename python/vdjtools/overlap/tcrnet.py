@@ -86,9 +86,28 @@ _BACKOFF = {
 }
 
 
+#: Productive amino-acid junctions only. ``_`` marks an out-of-frame rearrangement (and VDJtools
+#: has already collapsed a *run* of untranslatable positions into that single character, so the
+#: residue count is lost), ``*`` an in-frame stop, and ``X``/``B``/``Z`` an ambiguous call. This is
+#: :func:`seqtree.control.sanitize`'s rule, applied to both sides so target and control share one
+#: background law -- and also a hard requirement, since ``seqtree.Index.build`` rejects the symbols
+#: outright. Real cohorts carry them: the influenza control below fails without this.
+_PRODUCTIVE = r"^[ACDEFGHIKLMNPQRSTVWY]+$"
+
+
+def _productive(df: pl.DataFrame, what: str) -> pl.DataFrame:
+    """Drop non-productive junctions, warning once with the count."""
+    keep = df.filter(pl.col(JUNCTION_AA).str.contains(_PRODUCTIVE))
+    dropped = df.height - keep.height
+    if dropped:
+        warnings.warn(f"tcrnet: dropped {dropped:,} non-productive {what} junction(s) "
+                      "(stop codon, out of frame, or ambiguous residue)")
+    return keep
+
+
 def _collapse(sample: pl.DataFrame) -> pl.DataFrame:
     """Collapse to unique CDR3s, carrying the most-abundant V/J and the summed count."""
-    return (sample.sort(COUNT, descending=True)
+    return (_productive(sample, "sample").sort(COUNT, descending=True)
                   .group_by(JUNCTION_AA, maintain_order=True)
                   .agg(pl.col(V_CALL).first(), pl.col(J_CALL).first(),
                        pl.col(COUNT).sum().alias(COUNT)))
@@ -140,7 +159,7 @@ class GroupedControl:
         missing = [c for c in need if c not in control.columns]
         if missing:
             raise ValueError(f"control is missing {missing} required by grouping={grouping!r}")
-        self.control = control.drop_nulls(JUNCTION_AA)
+        self.control = _productive(control.drop_nulls(JUNCTION_AA), "control")
         self.grouping = grouping
         self.min_control = min_control
         self._cache: dict[tuple, object] = {}
