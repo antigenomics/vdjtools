@@ -27,7 +27,7 @@ def _rep(n=4000, lengths=(13,), v="TRBV19", j="TRBJ2-7", seed=0):
 
 def _members(seqs, meta=0, v="TRBV19", j="TRBJ2-7"):
     n = len(seqs)
-    return pl.DataFrame({"meta_id": [meta] * n, JUNCTION_AA: seqs,
+    return pl.DataFrame({"motif_id": [meta] * n, JUNCTION_AA: seqs,
                          V_CALL: [v] * n, J_CALL: [j] * n, COUNT: [1] * n})
 
 
@@ -82,7 +82,7 @@ def test_frequencies_sum_to_one_per_column():
     pwm = motif_pwm(motif_frame(_members(_rep(30, seed=4)[JUNCTION_AA].to_list())),
                     background=_rep(2000, seed=5))
     for col in ("freq", "bg_freq"):
-        s = pwm.group_by(["meta_id", "position"]).agg(pl.col(col).sum().alias("s"))
+        s = pwm.group_by(["motif_id", "position"]).agg(pl.col(col).sum().alias("s"))
         assert np.allclose(s["s"].to_numpy(), 1.0, atol=1e-12), col
 
 
@@ -106,7 +106,7 @@ def test_shrinkage_shrinks_a_single_observation():
     """alpha = 20 cuts a one-sequence-out-of-nine glyph from 0.644 to 0.149 bits.
 
     Worked against a background frequency of 0.002 -- the case that makes an unshrunk selection
-    logo unreadable at the cluster sizes real metaclonotypes come in.
+    logo unreadable at the cluster sizes real paratope motifs come in.
     """
     n, f, q = 9.0, 1.0 / 9.0, 0.002
     def h(alpha):
@@ -271,7 +271,7 @@ def test_germline_source_requires_boundaries_and_says_where_to_get_them():
 
 
 def test_empty_input_is_empty_output_not_an_exception():
-    empty = pl.DataFrame(schema={"meta_id": pl.Int64, JUNCTION_AA: pl.Utf8})
+    empty = pl.DataFrame(schema={"motif_id": pl.Int64, JUNCTION_AA: pl.Utf8})
     fr = motif_frame(empty)
     assert fr.height == 0
     pwm = motif_pwm(fr, background="control")
@@ -338,7 +338,7 @@ def test_a_j_anchored_motif_also_lands_in_one_column():
     assert _modal_column_fraction(seqs, best) == 1.0
 
 
-def test_frame_depth_flags_a_metaclonotype_no_single_block_frame_can_align():
+def test_frame_depth_flags_a_paratope_motif_no_single_block_frame_can_align():
     """A motif at a member-varying offset is the case a column frame cannot represent.
 
     frame_depth separates anchored (0.47 / 0.35) from not (0.23 / 0.22). It cannot separate "a

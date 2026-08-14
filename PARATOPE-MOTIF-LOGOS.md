@@ -1,6 +1,6 @@
-# Metaclonotypes and logos — what changed, and what to port into mirpy v3
+# Paratope motifs and logos — what changed, and what to port into mirpy v3
 
-Handoff document, 2026-08-14. Target: `~/vcs/code/mirpy/skills/mirpy/references/metaclonotype-logos-v3.md`.
+Handoff document, 2026-08-14. Target: `~/vcs/code/mirpy/skills/mirpy/references/paratope motif-logos-v3.md`.
 
 This is a **delta**. mirpy branch `legacy-v2` already carries `mir/biomarkers/motif_logo.py`
 (1,490 lines) and `skills/mirpy/references/motif-logos.md`, and the vdjtools implementation started
@@ -54,7 +54,7 @@ stops being re-derived inside the PWM.
 
 Two consequences worth stating:
 
-- `length=` and "filter to the modal CDR3 length" both disappear. A metaclonotype spanning lengths
+- `length=` and "filter to the modal CDR3 length" both disappear. A paratope motif spanning lengths
   is the normal case, not an error case.
 - The weight column is where extension-recruited members enter at reduced weight, and where
   clone-size weighting would enter if you want it. **Default to uniform** (one vote per unique
@@ -70,7 +70,7 @@ a fixed frame column `c` — `seqtree.embed_in_frame(seq, width, c)` — is the 
 length variation is V/J trimming plus N-addition, one contiguous event), but **which** `c` must be
 chosen from the members.
 
-Measured on synthetic metaclonotypes over lengths 12-16, 300 members, with a two-residue motif that
+Measured on synthetic paratope motifs over lengths 12-16, 300 members, with a two-residue motif that
 cannot arise by chance in the filler alphabet:
 
 | motif placement | argmin `c` | members with the motif in ONE column |
@@ -130,7 +130,7 @@ right of it J-anchored — the half that matters is already chosen by the frame.
 This is the single largest correction, and it is easy to miss because the reference implementation
 looks reasonable.
 
-Matching the background to the metaclonotype's **plurality** V and J is wrong whenever the members
+Matching the background to the paratope motif's **plurality** V and J is wrong whenever the members
 are not all that V and J — and they usually are not. VDJdb's own `H.B.GILGFVFTL.1` (influenza M1
 GILGFVFTL, HLA-A\*02:01, 1,054 members, representative TRBV19\*01/TRBJ2-7\*01) spans **16 J calls**,
 the plurality at only **30.4%**: J2-7 .304, J2-3 .233, J2-1 .188, J2-2 .088, J2-5 .081, then a tail.
@@ -223,7 +223,7 @@ JSD[j] = H(m) - (H(f_res) + H(q_res))/2,   m = (f_res + q_res)/2      in [0, 1] 
 d_js_mean = sum_j (1-f_gap[j]) JSD[j] / sum_j (1-f_gap[j])
 ```
 
-Bounded and symmetric, so it is comparable across metaclonotypes of different widths — which KL and
+Bounded and symmetric, so it is comparable across paratope motifs of different widths — which KL and
 VDJdb's `I.norm` are not. Use it for the gallery sort key and the per-column heat strip; never for
 glyph heights (no sign, no per-letter decomposition).
 
@@ -240,7 +240,7 @@ N[j]    = max(1, round(n_eff_col[j]))
 k[j,a]  = clip(round(N[j] * f_res[j,a]), 0, N[j])                     integer, always
 p[j,a]  = min(1, 2 * min(binom.cdf(k,N,q_res), binom.sf(k-1,N,q_res)))
 family  = {(j,a) : a != gap AND N[j]*q_res[j,a] >= 1}                 A PRIORI, never on k
-q_value = fdr_bh(p over the family) within ONE metaclonotype
+q_value = fdr_bh(p over the family) within ONE paratope motif
 ```
 
 Sets glyph opacity. Four details that are each a bug if missed: `k` must be an integer and `<= N`
@@ -250,9 +250,9 @@ and everything is significant; the family must be defined by expected count, bec
 on `k >= 1` drops the least significant tests and makes BH **anti-conservative**; and it must be
 vectorised (~465k cells over all of VDJdb).
 
-**Standing caveat, and it belongs in the docstring.** Members of a metaclonotype are edit-scope
+**Standing caveat, and it belongs in the docstring.** Members of a paratope motif are edit-scope
 connected *by construction*, so they are not independent draws. Both this test and the entropy
-correction are anti-conservative. `q_value` sets emphasis; the inferential test at the metaclonotype
+correction are anti-conservative. `q_value` sets emphasis; the inferential test at the paratope motif
 level is TCRnet/ALICE.
 
 Two-sided, so a **depleted** letter can be supported. That matters: the advantage over tcr-dist's
@@ -332,11 +332,112 @@ allele or an unusual trim. **Annotate, never hide.**
   rendering, and the deviation is worth one line in the docstring.
 - **Fixed `(0, log2 20)` information axis.**
 - **One shared symmetric selection limit** across every panel of a gallery, computed as
-  `max_j(max(sum h_sel+, |sum h_sel-|))` over **all** metaclonotypes — never a percentile of the
+  `max_j(max(sum h_sel+, |sum h_sel-|))` over **all** paratope motifs — never a percentile of the
   *signed* column sum, which cancels a +2.0/−2.0 column to zero and then clips it everywhere.
   Autoscaled panels make a 0.1-bit motif and a 3-bit motif look identical; this is the single
   highest-value rendering decision in the whole thing.
 - Two one-row lanes between the panels (germline source, JSD on an absolute 0-1 scale).
+- **Monospace glyphs.** A sans-serif `I` is a bare vertical bar; stretched to the column pitch it
+  renders as a solid black rectangle indistinguishable from a filled block. Pass
+  `FontProperties(family="monospace", weight="bold")` to `TextPath`.
+- **Shade the partially-occupied columns**, opacity `min(0.16, 0.20 * gap_frac)`. This is the entire
+  visual answer to "how are different junction lengths handled", and it costs six lines.
+
+## 14b. New: the similarity graph and the motif tree
+
+Two views mirpy does not have, both cheap and both load-bearing for reading a motif set.
+
+**`plot_graph(edges, labels, *, pos=None, names=, highlight=, min_outline=3, label_top=12,
+legend=False) -> (fig, pos)`.** Nodes coloured by community, edges as a `LineCollection`, and every
+community above `min_outline` wrapped in a **padded, splined convex hull**. The outline is the
+point: node colour cannot show where one family stops and the next begins when two sit adjacent,
+and a forty-entry legend is unreadable.
+
+- **Layout is per connected component, then shelf-packed by size** (`graph_layout`). This is the
+  non-obvious part. A paratope-motif graph is thousands of small components; a single global
+  Fruchterman-Reingold relaxation has nothing to counter inter-component repulsion, so components
+  fly to the canvas edges and each one collapses to a dot. Relax each component alone (O(n^2)
+  repulsion is fine at component scale), then pack bounding circles onto shelves largest-first. A
+  uniform grid instead of shelves gives a singleton the same cell as a 200-node family and leaves
+  the figure 90% white space.
+- `pos` is returned and accepted, so the same layout can be redrawn coloured a second way. Colouring
+  by community and by known epitope on **one** layout is the clearest demonstration that community
+  detection recovered specificity blind.
+- Non-spatial groupings (epitope, donor) must use `legend=True, min_outline=inf`: their members are
+  scattered across the packed layout and a hull would span the whole canvas.
+- `highlight` rings named reference clonotypes inside their family.
+- Palette: ColorBrewer 12-class qualitative "Paired", cycled. Community colour carries no meaning
+  beyond identity, which is worth saying in the caption.
+
+**`plot_motif_tree(logo, scores, *, summary=, labels="v_len", extra_label=None, height_col="h_sel",
+max_motifs=20) -> (fig, motif_ids)`.** A dendrogram with each motif's logo on its own leaf.
+
+- **Place the logo axes by the scipy leaf coordinate, not by a gridspec row.** `scipy` puts leaf `i`
+  (bottom-to-top) at data `y = 5 + 10i` within `ylim (0, 10n)`; a gridspec row's inter-row gaps are
+  not part of that coordinate system, so rows drift out of line with their leaves as `n` grows. Use
+  `fig.add_axes([x, bottom + height*(5+10*leaf)/(10*n) - row_h/2, w, row_h])`.
+- **Distance is consensus Levenshtein plus a V/J penalty** (`motif_distance`), not a column-wise PWM
+  comparison — motifs have different frames and different widths and there is no shared coordinate
+  to compare columns in. The consequence is deliberate: **a length difference costs distance**,
+  because for many epitopes the junction length *is* part of the motif and two families that differ
+  only in width must not be drawn as the same thing.
+- One shared selection axis across leaves, same argument as the gallery.
+
+## 14c. New: `motif/enrich.py` — testing what a VDJdb match means
+
+Counting matches to VDJdb is not a result, and this is the module mirpy is missing most. Public,
+high-Pgen junctions match VDJdb whatever the donor, and the epitopes with the most records collect
+the most matches for that reason alone.
+
+**The null is a control repertoire annotated identically, not database composition.** The obvious
+null — `expected = (records for epitope e / all records) * matches` — is wrong, and `vdjdb-web`
+rejected it deliberately (`ControlRepertoires.scala:40-46`): reachability and record count are
+different things. `YLEPGPVTA` holds 11 records and is reached by far more of a random repertoire
+than `EPLPQGQLTAY` with 39, because its motif sits where V(D)J recombination puts mass.
+
+```
+alpha = control_hit + 0.5                                   # Jeffreys
+beta  = max(0, control_matched - control_hit) + 0.5
+p     = P(X >= n_hit),   X ~ BetaBinomial(n_matched, alpha, beta)
+log2 OR = log2( ((k+0.5)/(n-k+0.5)) * (beta/alpha) )        # Haldane-Anscombe
+se      = sqrt(1/(k+.5) + 1/(n-k+.5) + 1/alpha + 1/beta) / ln2      # Woolf
+```
+
+Both sides are conditioned on **having matched**, so sequencing depth and the overall annotation
+rate cancel and only composition is compared. Beta-Binomial rather than Binomial because the control
+proportion is itself estimated from a finite control: an epitope the control hit twice must not
+certify a sample that hit it three times. `scipy.stats.betabinom.sf(k-1, n, a, b)` is vectorised.
+
+Three things to port with it:
+
+1. **Restrict VDJdb to its own motif clusters** (`cluster_members.txt`) as the database side.
+   Measured on yellow-fever day-15 paratope motifs: against all records LLWNGPMAV is 10/38 vs
+   479/10,743 control, `log2 OR = +2.98`, `q = 8.0e-5`, rank 1 of 12 tested and the only hit;
+   against the motif clusters it is 10/11 vs 192/2,740, `log2 OR = +6.53`, `q = 7.3e-11`, 2 epitopes
+   left to test. Filtering to motifs sharpens the signal and drops the noise.
+2. **Count families, not clonotypes** (`collapse_families` -> `unit="family_id"`, applied with
+   identical settings to **both** sides). Members of a convergent family are neighbours by
+   construction, so a per-clonotype count is anti-conservative. On the same data the family-level
+   read is 2 of 3 matched families, `q = 0.030` — weaker, and still positive.
+3. **HLA matching semantics** (`parse_hla` / `hla_matches` / `hla_expr`), ported from
+   `vdjdb-web`'s `HlaAllele.scala`: resolution truncated to two fields, prefix compatibility in
+   **both** directions (`HLA-A*02` in the database matches an `A*02:01` donor), free-text split on
+   `[,;\s]+`, optional `HLA-` prefix, an **OR across `mhc.a` and `mhc.b`** (no single-column filter
+   can express it, and class-II restrictions are split over the two), and non-HLA cells (`B2M`,
+   `H-2Db`) never matching — otherwise every class-I hit is "HLA-matched" via `B2M`. Restrict the
+   control identically or the null is silently wrong.
+
+**And the guard that matters.** `vdjmatch.db.load(species="human")` returns **zero rows** — it wants
+`"HomoSapiens"` — after which every count downstream is a well-formed zero and the whole analysis
+reads as a clean null. `annotate` raises on an empty database, and `epitope_enrichment` raises when
+either side matched nothing. Port both.
+
+**What the test says when there is nothing there**, recorded so it is not re-derived: over the ten
+TBE-cohort donors' day-0 baseline the HLA read-out has median `log2 OR` +0.003 across whole
+repertoires and -0.42 across their day-0 motifs, with 0/10 donors significant. That is the correct
+answer for a resting repertoire, and it is what makes the yellow-fever `q = 7.3e-11` worth
+believing. A raw HLA *agreement rate* is never a result on its own: it is set by VDJdb's own
+composition, which HLA-A\*02 epitopes dominate.
 
 ## 15. What was measured and rejected
 
@@ -351,6 +452,15 @@ allele or an unusual trim. **Annotate, never hide.**
   it was circular, and the entropy sweep already finds the right answer in both anchored cases (§4).
 - **Gapblock as a graph builder.** No enrichment scope corresponds to a gapblock penalty, so a
   gapblock preset would calibrate a different neighbourhood than it clusters.
+- **Database composition as the enrichment null** (`expected = epitope share x matches`). Rejected
+  for the reachability reason in §14c; it is what a binomial-against-VDJdb-size test does, and it
+  systematically over-calls epitopes whose motifs sit in low-Pgen space.
+- **Symmetric family collapse on both sides as the default unit.** Correct in principle and it
+  destroys power at realistic n: on the yellow-fever set it took the sample side from 38 matched
+  clonotypes to 3 matched families. Ship it as the conservative option (`unit="family_id"`), not as
+  the default.
+- **A donor->HLA permutation null for the agreement rate.** It answers a question nobody should ask;
+  the control-repertoire comparison answers the right one and needs no permutation.
 
 ## 16. Provenance the mirpy side will need
 
@@ -367,7 +477,7 @@ allele or an unusual trim. **Annotate, never hide.**
   different questions and the caller should have to say which.
 - **New, and the most important operational finding**: a within-donor differential (`parent`)
   background is **depth-sensitive**. Measured in influenza donor YB, the raw day-5 contrast gives 43
-  metaclonotypes against 7 in a replicate negative control, and matched to day-0 read depth it
+  paratope motifs against 7 in a replicate negative control, and matched to day-0 read depth it
   becomes **10 against 11** — no excess at all. Always depth-match, and always run a
   replicate-vs-replicate negative control. TBE donor IZ survives both (day 15: 2, day 60: 4,
   replicate control: 0, with the control the *deeper* library).
@@ -390,7 +500,9 @@ allele or an unusual trim. **Annotate, never hide.**
 | `load_motif_pwms` | keep; three fixes (§11) | `vdjdb.load_motif_pwms` |
 | `pwm_from_motif_pwms` | change: emit bits, add `coverage`, add `d_kl` | `vdjdb.from_vdjdb_pwm` |
 | — | **new** | `vdjdb.to_vdjdb_pwm`, `frame_scan`, `frame_depth`, `motif_columns`, `motif_scores`, `germline_source` |
-| `metaclonotype_cluster.py` (6 backends) | rewrite onto `mir.density.denoise_and_cluster` | `motif/graph.py` + `motif/cluster.py` |
+| `paratope_motif_cluster.py` (6 backends) | rewrite onto `mir.density.denoise_and_cluster` | `motif/graph.py` + `motif/cluster.py` |
+| — | **new** | `plot.graph_layout`, `plot.plot_graph`, `plot.motif_distance`, `plot.plot_motif_tree` |
+| — | **new** | `enrich.annotate`, `enrich.epitope_enrichment`, `enrich.collapse_families`, `enrich.hla_enrichment`, `enrich.parse_hla` |
 
 **One open decision, deliberately not made here.** Whether extension-recruited members (those pulled
 into a family by proximity but individually failing the enrichment test) enter the PWM. vdjtools

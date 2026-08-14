@@ -1,10 +1,10 @@
-"""Metaclonotype grouping — collapse edit-scope-neighbour clonotypes into one feature.
+"""Paratope motif grouping — collapse edit-scope-neighbour clonotypes into one feature.
 
-Emerson-style incidence association tests each *exact* public TCRβ. A **metaclonotype**
+Emerson-style incidence association tests each *exact* public TCRβ. A **paratope motif**
 instead groups clonotypes whose CDR3s are within an edit scope (default one substitution)
 — optionally requiring the same V and/or J — so a family of near-variants counts as one
 biomarker feature. Connected components of the within-scope neighbour graph (single-linkage)
-become the metaclonotypes.
+become the paratope motifs.
 
 Neither half is reimplemented here: the edges come from :func:`vdjtools.motif.graph.edges`
 (which delegates the fuzzy search to :func:`vdjmatch.cluster.overlap`, native ``seqtree``) and the
@@ -26,12 +26,12 @@ import polars as pl
 
 from ..io.schema import JUNCTION_AA, J_CALL, V_CALL
 
-def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
+def paratope_motifs(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
                    match_v: bool = True, match_j: bool = True,
                    threads: int = 0) -> pl.DataFrame:
-    """Group unique clonotype keys into metaclonotypes by CDR3 edit-scope neighbourhood.
+    """Group unique clonotype keys into paratope motifs by CDR3 edit-scope neighbourhood.
 
-    Two keys share a ``meta_id`` iff their ``junction_aa`` are within ``scope`` **and** they
+    Two keys share a ``motif_id`` iff their ``junction_aa`` are within ``scope`` **and** they
     share a V call (when ``match_v``) and a J call (when ``match_j``). Grouping is
     single-linkage (connected components of the neighbour graph).
 
@@ -46,7 +46,7 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
 
     Returns:
         The distinct grouping keys (``junction_aa`` plus ``v_call``/``j_call`` as applicable)
-        with an added ``meta_id`` column (compact 0-based integer, singletons included).
+        with an added ``motif_id`` column (compact 0-based integer, singletons included).
 
     Raises:
         ImportError: If vdjmatch is not importable (it is a base dependency).
@@ -64,8 +64,8 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
             .drop_nulls(JUNCTION_AA)
             .unique(maintain_order=True))
     if uniq.is_empty():
-        return uniq.with_columns(pl.Series("meta_id", [], dtype=pl.Int64))
+        return uniq.with_columns(pl.Series("motif_id", [], dtype=pl.Int64))
 
     e = edges(uniq, scope=scope, match_v=match_v, match_j=match_j, threads=threads)
     labels = communities(e, uniq.height, method="components")
-    return uniq.with_columns(pl.Series("meta_id", labels, dtype=pl.Int64))
+    return uniq.with_columns(pl.Series("motif_id", labels, dtype=pl.Int64))

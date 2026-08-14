@@ -1143,7 +1143,7 @@ def model_log(
 # ---------------------------------------------------------------------------- motif workshop
 motif_app = typer.Typer(
     no_args_is_help=True,
-    help="Metaclonotypes and motif logos: discover convergent clonotype families in a repertoire, "
+    help="Paratope motifs and motif logos: discover convergent clonotype families in a repertoire, "
          "then render their position weight matrices.\n\n"
          "Discovery is a TCRnet enrichment prefilter, a V/J-partitioned similarity graph over the "
          "survivors, and community detection; `presets` lists the coherent settings. The logo has "
@@ -1175,7 +1175,7 @@ def motif_discover(
     locus: Optional[str] = typer.Option(None, "--locus", help="Force a single locus, e.g. TRB."),
     species: str = typer.Option("human", "--species"),
     min_size: Optional[int] = typer.Option(None, "--min-size",
-                                           help="Drop metaclonotypes below this size."),
+                                           help="Drop paratope motifs below this size."),
     top_n: Optional[int] = typer.Option(None, "--top-n",
                                         help="Take the N most enriched clonotypes as cores instead "
                                              "of applying the preset's significance threshold."),
@@ -1183,7 +1183,7 @@ def motif_discover(
                                    help="Do not recruit non-core neighbours."),
     threads: int = _THREADS,
 ) -> None:
-    """Discover metaclonotypes in one repertoire."""
+    """Discover paratope motifs in one repertoire."""
     from vdjtools.io import read
     from vdjtools.motif import discover
 
@@ -1196,12 +1196,81 @@ def motif_discover(
     except (ImportError, KeyError, ValueError) as e:
         _err(str(e))
     if not members.height:
-        _info("no metaclonotype passed the thresholds; try --top-n or a looser --preset")
+        _info("no paratope motif passed the thresholds; try --top-n or a looser --preset")
     suffix = ".parquet" if prefix.suffix.lower() in (".parquet", ".pq") else ".tsv"
     stem = prefix.with_suffix("") if suffix == ".parquet" else prefix
     _write(members, Path(f"{stem}.members{suffix}"))
     _write(summary, Path(f"{stem}.summary{suffix}"))
-    _info(f"{summary.height} metaclonotype(s), {members.height} member(s)")
+    _info(f"{summary.height} paratope motif(s), {members.height} member(s)")
+
+
+@motif_app.command("annotate")
+def motif_annotate(
+    sample: Path = typer.Argument(..., help="Clonotype table, or a `motif discover` members table "
+                                            "when --unit motif_id."),
+    fmt: str = _FMT,
+    out: Path = typer.Option(..., "--out", "-o", help="Per-epitope enrichment table."),
+    control: Optional[Path] = typer.Option(None, "--control",
+                                           help="Control repertoire; default loads the matched "
+                                                "background for the locus. This is the null."),
+    hla: Optional[str] = typer.Option(None, "--hla",
+                                      help="Donor HLA typing, e.g. 'A*02:01,B*07:02'. Restricts the "
+                                           "database identically on both sides."),
+    species: str = typer.Option("human", "--species"),
+    locus: str = typer.Option("TRB", "--locus"),
+    scope: str = typer.Option("0,0,0,0", "--scope",
+                              help="Edit scope; the default is exact CDR3 matching."),
+    unit: str = typer.Option("junction_aa", "--unit",
+                             help="junction_aa (per clonotype) | motif_id (per paratope motif)."),
+    by: str = typer.Option("epitope", "--by", help="epitope | cid | antigen_species."),
+    motifs_only: bool = typer.Option(False, "--motifs-only",
+                                     help="Restrict VDJdb to its own motif clusters "
+                                          "(cluster_members.txt) instead of all records."),
+    min_score: int = typer.Option(0, "--min-score", help="VDJdb confidence floor."),
+    min_db_size: int = typer.Option(10, "--min-db-size"),
+    test: str = typer.Option("beta-binomial", "--test", help="beta-binomial | binomial."),
+    hits_out: Optional[Path] = typer.Option(None, "--hits", help="Also write the raw hit list."),
+    threads: int = _THREADS,
+) -> None:
+    """Test a sample's VDJdb annotation for enrichment against a control repertoire."""
+    from vdjtools.io import read
+    from vdjtools.motif import annotate, epitope_enrichment, hla_enrichment, load_control
+
+    try:
+        if unit == "motif_id":
+            df = (pl.read_parquet(sample) if sample.suffix.lower() in (".parquet", ".pq")
+                  else pl.read_csv(sample, separator="\t"))
+        else:
+            df = read(sample, fmt=fmt)
+        ctl = read(control, fmt="auto") if control is not None else \
+            load_control(species=species, locus=locus)
+        if motifs_only:
+            from vdjtools.motif.vdjdb import load_cluster_members
+            gene = {"human": "HomoSapiens", "mouse": "MusMusculus"}.get(species, species)
+            db = load_cluster_members().filter((pl.col("species") == gene)
+                                               & (pl.col("gene") == locus))
+        else:
+            import vdjmatch.db as _db
+            db = _db.load(asset="slim", species=species, gene=locus, min_score=min_score)
+        h = annotate(df, db, scope=scope, hla=hla, threads=threads)
+        ch = annotate(ctl, db, scope=scope, hla=hla, threads=threads)
+        table = epitope_enrichment(h, ch, unit=unit, by=by, db=db, min_db_size=min_db_size,
+                                   test=test)
+    except (ImportError, FileNotFoundError, KeyError, ValueError) as e:
+        _err(str(e))
+    _write(table, out)
+    if hits_out is not None:
+        _write(h, hits_out)
+    n = int(table["significant"].sum()) if table.height else 0
+    _info(f"{table.height} {by} tested, {n} enriched at q < 0.05")
+    if hla is not None:
+        # The HLA read-out needs the UNRESTRICTED hit lists -- restricting first would leave
+        # nothing to compare the donor's own alleles against.
+        hu, cu = annotate(df, db, scope=scope, threads=threads), \
+            annotate(ctl, db, scope=scope, threads=threads)
+        g = hla_enrichment(hu, cu, hla=hla, unit=unit).row(0, named=True)
+        _info(f"HLA-matched share {g['freq']:.3f} vs control {g['control_freq']:.3f}; "
+              f"log2 OR {g['log_odds']:+.2f}, p = {g['p_value']:.2e}")
 
 
 @motif_app.command("logo")
@@ -1216,16 +1285,16 @@ def motif_logo_cmd(
                                           help="Donor repertoire for --background parent."),
     locus: Optional[str] = typer.Option(None, "--locus"),
     species: str = typer.Option("human", "--species"),
-    meta_id: Optional[int] = typer.Option(None, "--meta-id",
-                                          help="Render this metaclonotype alone as a full panel."),
+    motif_id: Optional[int] = typer.Option(None, "--motif-id",
+                                          help="Render this paratope motif alone as a full panel."),
     page: int = typer.Option(0, "--page", help="Gallery page (0-based)."),
     sort_by: str = typer.Option("d_js_mean", "--sort-by",
                                 help="d_js_mean | d_js | n_eff."),
     weight: str = typer.Option("uniform", "--weight", help="uniform | count."),
     scores_out: Optional[Path] = typer.Option(None, "--scores",
-                                              help="Also write the per-metaclonotype scores here."),
+                                              help="Also write the per-paratope motif scores here."),
 ) -> None:
-    """Render metaclonotype logos: a gallery page, or one full panel with --meta-id."""
+    """Render paratope motif logos: a gallery page, or one full panel with --motif-id."""
     from vdjtools.io import read
     from vdjtools.motif import (
         motif_frame, motif_logo, motif_pwm, motif_scores, plot_motif_gallery, plot_motif_panel,
@@ -1233,7 +1302,7 @@ def motif_logo_cmd(
     from vdjtools.motif.pipeline import summarize
 
     # Read the membership table VERBATIM. io.read normalises to the canonical clonotype schema and
-    # would drop meta_id / member_role / weight -- everything that makes this a membership table.
+    # would drop motif_id / member_role / weight -- everything that makes this a membership table.
     df = (pl.read_parquet(members) if members.suffix.lower() in (".parquet", ".pq")
           else pl.read_csv(members, separator="\t"))
     bg = read(Path(background), fmt="auto") if Path(background).exists() else background
@@ -1243,11 +1312,11 @@ def motif_logo_cmd(
         logo = motif_logo(motif_pwm(frame, background=bg, species=species, locus=locus,
                                     parent=par))
         scores = motif_scores(logo)
-        if meta_id is not None:
-            sub = logo.filter(pl.col("meta_id") == meta_id)
+        if motif_id is not None:
+            sub = logo.filter(pl.col("motif_id") == motif_id)
             if not sub.height:
-                _err(f"no metaclonotype with meta_id {meta_id}")
-            row = summarize(df.filter(pl.col("meta_id") == meta_id))
+                _err(f"no paratope motif with motif_id {motif_id}")
+            row = summarize(df.filter(pl.col("motif_id") == motif_id))
             fig = plot_motif_panel(sub, meta=row.to_dicts()[0] if row.height else None)
         else:
             fig, _ = plot_motif_gallery(logo, scores, summary=summarize(df),

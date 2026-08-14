@@ -1,4 +1,4 @@
-"""Repertoire in, metaclonotypes out.
+"""Repertoire in, paratope motifs out.
 
 The pipeline, in the order it runs:
 
@@ -43,7 +43,7 @@ CONTROL_LOCAL = Path(os.environ.get("VDJTOOLS_AIRR_CONTROL",
 _SPECIES = {"human": "HomoSapiens", "mouse": "MusMusculus"}
 
 #: Columns of the per-clonotype membership frame.
-MEMBER_COLS = ("meta_id", "junction_aa", "v_call", "j_call", "duplicate_count", "frequency",
+MEMBER_COLS = ("motif_id", "junction_aa", "v_call", "j_call", "duplicate_count", "frequency",
                "n_neighbors", "n_control", "E", "p_enrichment", "q_value", "member_role", "weight")
 
 
@@ -115,7 +115,7 @@ def _extend(cores: pl.DataFrame, labels: np.ndarray, rest: pl.DataFrame, *,
     communities -- unlike the VDJdb pipeline's second expansion round, which does exactly that.
     """
     if rest.is_empty() or not rounds:
-        return rest.head(0).with_columns(pl.Series("meta_id", [], dtype=pl.Int64))
+        return rest.head(0).with_columns(pl.Series("motif_id", [], dtype=pl.Int64))
 
     import seqtree
     from vdjmatch.match.scope import search_params
@@ -153,8 +153,8 @@ def _extend(cores: pl.DataFrame, labels: np.ndarray, rest: pl.DataFrame, *,
             out_lab.append(int(lab[best.ref_id]))
 
     if not out_idx:
-        return rest.head(0).with_columns(pl.Series("meta_id", [], dtype=pl.Int64))
-    return (rest[out_idx].with_columns(pl.Series("meta_id", out_lab, dtype=pl.Int64))
+        return rest.head(0).with_columns(pl.Series("motif_id", [], dtype=pl.Int64))
+    return (rest[out_idx].with_columns(pl.Series("motif_id", out_lab, dtype=pl.Int64))
             .unique(subset=[JUNCTION_AA, *keys], keep="first", maintain_order=True))
 
 
@@ -164,7 +164,7 @@ def discover(sample: pl.DataFrame, *, preset: str = "indel", control=None,
              min_degree: int | None = None, top_n: int | None = None,
              min_size: int | None = None, extend: bool = True,
              threads: int = 0) -> "tuple[pl.DataFrame, pl.DataFrame]":
-    """Discover metaclonotypes in one repertoire.
+    """Discover paratope motifs in one repertoire.
 
     Args:
         sample: Clonotype frame (canonical schema). V/J are reduced to gene resolution internally
@@ -183,14 +183,14 @@ def discover(sample: pl.DataFrame, *, preset: str = "indel", control=None,
         min_degree: Override the preset's minimum within-sample degree for a core.
         top_n: Instead of a threshold, take the ``top_n`` clonotypes by ``p_enrichment``. Useful
             when a sample is small enough that nothing clears FDR.
-        min_size: Override the preset's minimum metaclonotype size.
+        min_size: Override the preset's minimum paratope motif size.
         extend: Recruit non-core neighbours (the preset's ``extend_rounds``/``w_ext``).
         threads: Worker threads for the native searches (``0`` = all cores).
 
     Returns:
-        ``(members, summary)``. ``members`` has one row per clonotype in a surviving metaclonotype
+        ``(members, summary)``. ``members`` has one row per clonotype in a surviving paratope motif
         (:data:`MEMBER_COLS`), with ``member_role`` in ``{"core", "extended"}`` and ``weight`` the
-        PWM weight. ``summary`` has one row per metaclonotype — see :func:`summarize`.
+        PWM weight. ``summary`` has one row per paratope motif — see :func:`summarize`.
 
     Raises:
         KeyError: If ``preset`` is unknown.
@@ -228,7 +228,7 @@ def discover(sample: pl.DataFrame, *, preset: str = "indel", control=None,
 
     e = edges(cores, scope=p.scope, match_v=p.match_v, match_j=p.match_j, threads=threads)
     labels = communities(e, cores.height, method=method, resolution=p.resolution)
-    cores = cores.with_columns(pl.Series("meta_id", labels, dtype=pl.Int64),
+    cores = cores.with_columns(pl.Series("motif_id", labels, dtype=pl.Int64),
                                pl.lit("core").alias("member_role"),
                                pl.lit(1.0).alias("weight"))
 
@@ -244,35 +244,35 @@ def discover(sample: pl.DataFrame, *, preset: str = "indel", control=None,
                                                 pl.lit(p.w_ext).alias("weight")))
 
     members = pl.concat(parts, how="diagonal")
-    big = (members.group_by("meta_id").len()
-           .filter(pl.col("len") >= min_size).select("meta_id"))
-    members = members.join(big, on="meta_id", how="semi")
-    # Renumber so meta_id is dense and ordered by size, largest first.
-    order = (members.group_by("meta_id").len().sort("len", descending=True)
+    big = (members.group_by("motif_id").len()
+           .filter(pl.col("len") >= min_size).select("motif_id"))
+    members = members.join(big, on="motif_id", how="semi")
+    # Renumber so motif_id is dense and ordered by size, largest first.
+    order = (members.group_by("motif_id").len().sort("len", descending=True)
              .with_row_index("_new"))
-    members = (members.join(order.select("meta_id", "_new"), on="meta_id")
-               .drop("meta_id").rename({"_new": "meta_id"})
-               .with_columns(pl.col("meta_id").cast(pl.Int64))
-               .select([c for c in MEMBER_COLS if c in members.columns or c == "meta_id"])
-               .sort(["meta_id", "p_enrichment"]))
+    members = (members.join(order.select("motif_id", "_new"), on="motif_id")
+               .drop("motif_id").rename({"_new": "motif_id"})
+               .with_columns(pl.col("motif_id").cast(pl.Int64))
+               .select([c for c in MEMBER_COLS if c in members.columns or c == "motif_id"])
+               .sort(["motif_id", "p_enrichment"]))
     return members, summarize(members)
 
 
 def summarize(members: pl.DataFrame) -> pl.DataFrame:
-    """One row per metaclonotype: what the gallery needs to sort and label a panel.
+    """One row per paratope motif: what the gallery needs to sort and label a panel.
 
     Args:
         members: The membership frame from :func:`discover`.
 
     Returns:
-        ``meta_id, size, n_core, n_extended, freq_sum, v_call, j_call, n_v, n_j, lengths, n_len,
+        ``motif_id, size, n_core, n_extended, freq_sum, v_call, j_call, n_v, n_j, lengths, n_len,
         min_p_enrichment, min_q_value, max_neighbors`` — where ``v_call``/``j_call`` are the
         plurality calls and ``lengths`` is a **comma-joined string** of the distinct junction
         lengths. NOTE: a string rather than a list so the frame writes to TSV; a nested column
         makes ``write_csv`` raise, and this is a report column with nothing to compute on.
     """
     if members.is_empty():
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "size": pl.UInt32, "n_core": pl.UInt32,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "size": pl.UInt32, "n_core": pl.UInt32,
                                     "n_extended": pl.UInt32, "freq_sum": pl.Float64,
                                     "v_call": pl.Utf8, "j_call": pl.Utf8, "n_v": pl.UInt32,
                                     "n_j": pl.UInt32, "lengths": pl.Utf8, "n_len": pl.UInt32,
@@ -280,7 +280,7 @@ def summarize(members: pl.DataFrame) -> pl.DataFrame:
                                     "max_neighbors": pl.Int64})
     return (members
             .with_columns(pl.col(JUNCTION_AA).str.len_chars().alias("_len"))
-            .group_by("meta_id")
+            .group_by("motif_id")
             .agg(pl.len().cast(pl.UInt32).alias("size"),
                  (pl.col("member_role") == "core").sum().cast(pl.UInt32).alias("n_core"),
                  (pl.col("member_role") == "extended").sum().cast(pl.UInt32).alias("n_extended"),
@@ -301,7 +301,7 @@ def summarize(members: pl.DataFrame) -> pl.DataFrame:
 
 
 def _demo() -> None:
-    """A planted motif must come back as one metaclonotype; unrelated clonotypes must not join it."""
+    """A planted motif must come back as one paratope motif; unrelated clonotypes must not join it."""
     import random
 
     rng = random.Random(0)
@@ -326,12 +326,12 @@ def _demo() -> None:
                                 extend=False)
     assert members.height, "the planted motif was not recovered"
     top = summary.row(0, named=True)
-    got = set(members.filter(pl.col("meta_id") == top["meta_id"])[JUNCTION_AA].to_list())
+    got = set(members.filter(pl.col("motif_id") == top["motif_id"])[JUNCTION_AA].to_list())
     assert got <= set(motif), f"unrelated clonotypes joined the motif: {got - set(motif)}"
     assert len(got) >= 5, f"only {len(got)} of 8 motif members recovered"
     assert top["lengths"] == [13] and top["n_v"] == 1
     assert summary["size"].sum() == members.height
-    print(f"discover: {summary.height} metaclonotype(s), top has {top['size']} members")
+    print(f"discover: {summary.height} paratope motif(s), top has {top['size']} members")
 
 
 if __name__ == "__main__":
@@ -356,7 +356,7 @@ def _extend_cohort(fam_keys: pl.DataFrame, samples: dict, *, scope: str, match_v
 
     params = search_params(scope)
     keys = [c for c, on in ((V_CALL, match_v), (J_CALL, match_j)) if on]
-    cur = fam_keys.select("meta_id", JUNCTION_AA, V_CALL, J_CALL).unique()
+    cur = fam_keys.select("motif_id", JUNCTION_AA, V_CALL, J_CALL).unique()
     pool = (pl.concat([df.select(JUNCTION_AA, V_CALL, J_CALL)
                        .with_columns(pl.lit(str(d)).alias("donor"))
                        for d, df in samples.items()], how="vertical")
@@ -376,7 +376,7 @@ def _extend_cohort(fam_keys: pl.DataFrame, samples: dict, *, scope: str, match_v
             ref = cur_g.get(key)
             if ref is None:
                 continue
-            lab = ref["meta_id"].to_numpy()
+            lab = ref["motif_id"].to_numpy()
             idx = seqtree.Index.build(ref[JUNCTION_AA].to_list(), alphabet="aa")
             hits = idx.search_batch(sub[JUNCTION_AA].to_list(), params, threads=threads)
             for row, hl in zip(sub.iter_rows(named=True), hits):
@@ -388,18 +388,18 @@ def _extend_cohort(fam_keys: pl.DataFrame, samples: dict, *, scope: str, match_v
         if not new_rows:
             break
         add = pl.DataFrame(new_rows, orient="row",
-                           schema=[("meta_id", pl.Int64), (JUNCTION_AA, pl.Utf8),
+                           schema=[("motif_id", pl.Int64), (JUNCTION_AA, pl.Utf8),
                                    (V_CALL, pl.Utf8), (J_CALL, pl.Utf8), ("donor", pl.Utf8)])
         found.append(add)
-        cur = pl.concat([cur, add.select("meta_id", JUNCTION_AA, V_CALL, J_CALL)]).unique()
+        cur = pl.concat([cur, add.select("motif_id", JUNCTION_AA, V_CALL, J_CALL)]).unique()
     if not found:
-        return pl.DataFrame(schema={"meta_id": pl.Int64, JUNCTION_AA: pl.Utf8, V_CALL: pl.Utf8,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, JUNCTION_AA: pl.Utf8, V_CALL: pl.Utf8,
                                     J_CALL: pl.Utf8, "donor": pl.Utf8})
-    return pl.concat(found).unique(subset=["meta_id", JUNCTION_AA, "donor"])
+    return pl.concat(found).unique(subset=["motif_id", JUNCTION_AA, "donor"])
 
 
 #: Columns of the cohort summary frame.
-COHORT_COLS = ("meta_id", "size", "n_core", "n_donors", "donors", "v_call", "j_call",
+COHORT_COLS = ("motif_id", "size", "n_core", "n_donors", "donors", "v_call", "j_call",
                "lengths", "n_len", "median_q", "best_q", "consensus_len")
 
 
@@ -409,7 +409,7 @@ def discover_cohort(samples, *, control=None, preset: str = "strict", species: s
                     top_n: int | None = None, method: str | None = None, extend: bool = True,
                     extend_rounds: int | None = None,
                     threads: int = 0) -> "tuple[pl.DataFrame, pl.DataFrame]":
-    """Find metaclonotypes **recurrent across a cohort**, one donor at a time.
+    """Find paratope motifs **recurrent across a cohort**, one donor at a time.
 
     This is the right entry point for a *public* motif, and it is not the same computation as
     running :func:`discover` on a pooled cohort. Pooling is actively wrong here, and measurably so:
@@ -443,7 +443,7 @@ def discover_cohort(samples, *, control=None, preset: str = "strict", species: s
         threads: Worker threads.
 
     Returns:
-        ``(members, summary)``. ``members`` carries ``meta_id``, the clonotype key, ``donor`` and
+        ``(members, summary)``. ``members`` carries ``motif_id``, the clonotype key, ``donor`` and
         that donor's ``q_value``; ``summary`` is :data:`COHORT_COLS`, sorted by ``n_donors``
         descending then ``best_q``.
 
@@ -480,13 +480,13 @@ def discover_cohort(samples, *, control=None, preset: str = "strict", species: s
             per_donor.append(keep.select(JUNCTION_AA, V_CALL, J_CALL, "q_value", "p_enrichment")
                              .with_columns(pl.lit(str(donor)).alias("donor")))
     if not per_donor:
-        empty = pl.DataFrame(schema={c: pl.Utf8 for c in ("meta_id", JUNCTION_AA, "donor")})
+        empty = pl.DataFrame(schema={c: pl.Utf8 for c in ("motif_id", JUNCTION_AA, "donor")})
         return empty, pl.DataFrame(schema={c: pl.Utf8 for c in COHORT_COLS})
 
     cores = pl.concat(per_donor)
     uniq = cores.select(JUNCTION_AA, V_CALL, J_CALL).unique(maintain_order=True)
     e = edges(uniq, scope=p.scope, match_v=p.match_v, match_j=p.match_j, threads=threads)
-    uniq = uniq.with_columns(pl.Series("meta_id", communities(e, uniq.height, method=method,
+    uniq = uniq.with_columns(pl.Series("motif_id", communities(e, uniq.height, method=method,
                                                               resolution=p.resolution),
                                        dtype=pl.Int64))
     members = (cores.join(uniq, on=[JUNCTION_AA, V_CALL, J_CALL])
@@ -504,7 +504,7 @@ def discover_cohort(samples, *, control=None, preset: str = "strict", species: s
 
     summary = (members
                .with_columns(pl.col(JUNCTION_AA).str.len_chars().alias("_len"))
-               .group_by("meta_id")
+               .group_by("motif_id")
                .agg(pl.col(JUNCTION_AA).n_unique().cast(pl.UInt32).alias("size"),
                     pl.col("donor").n_unique().cast(pl.UInt32).alias("n_donors"),
                     pl.col("donor").unique().sort().alias("donors"),
@@ -521,5 +521,5 @@ def discover_cohort(samples, *, control=None, preset: str = "strict", species: s
                .with_columns(pl.col("lengths").cast(pl.List(pl.Utf8)).list.join(","),
                              pl.col("donors").cast(pl.List(pl.Utf8)).list.join(","))
                .sort(["n_donors", "best_q"], descending=[True, False]))
-    members = members.join(summary.select("meta_id"), on="meta_id", how="semi")
+    members = members.join(summary.select("motif_id"), on="motif_id", how="semi")
     return members, summary.select(list(COHORT_COLS))

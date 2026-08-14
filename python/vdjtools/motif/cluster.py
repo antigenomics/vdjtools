@@ -1,13 +1,13 @@
-"""Grouping a clonotype similarity graph into metaclonotypes.
+"""Grouping a clonotype similarity graph into paratope motifs.
 
 :mod:`vdjtools.motif.graph` produces an edge list; this turns it into a label per node. Four
 methods, ordered by how much they assume:
 
 ``components`` (default)
     Weakly connected components, ``scipy.sparse.csgraph.connected_components``. Single-linkage:
-    two nodes are in one metaclonotype iff a chain of within-scope edges joins them. This is what
+    two nodes are in one paratope motif iff a chain of within-scope edges joins them. This is what
     the VDJdb motif pipeline uses (``igraph::clusters``) and what
-    :func:`vdjtools.biomarker.metaclonotype.metaclonotypes` has always done. No parameters, no
+    :func:`vdjtools.biomarker.paratope.paratope_motifs` has always done. No parameters, no
     randomness, no dependency beyond scipy.
 ``leiden`` / ``louvain``
     Modularity communities via ``python-igraph`` + ``leidenalg``. These *split* a component, so
@@ -78,7 +78,7 @@ def _relabel(labels: np.ndarray) -> np.ndarray:
 def communities(edges: pl.DataFrame, n_nodes: int, *, method: str = "components",
                 resolution: float = 1.0, seed: int = 0, min_samples: int = 3,
                 eps: float | None = None) -> np.ndarray:
-    """Label every node of a clonotype graph with its metaclonotype id.
+    """Label every node of a clonotype graph with its paratope motif id.
 
     Args:
         edges: Edge frame from :func:`vdjtools.motif.graph.edges` (``a_idx``, ``b_idx``, ``dist``).

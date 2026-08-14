@@ -1,4 +1,4 @@
-# vdjtools — the VDJdb motif atlas: metaclonotype PWMs, validated against VDJdb's own.
+# vdjtools — the VDJdb motif atlas: paratope motif PWMs, validated against VDJdb's own.
 # Reactive marimo app. Builds position weight matrices for VDJdb's epitope-specific clusters,
 # checks them column-for-column against the shipped `motif_pwms.txt`, and browses the result as a
 # gallery of logos. The headline: germline `CASS...YEQYF` towers in the plain information logo
@@ -17,7 +17,7 @@ def _(mo):
         r"""
         # The VDJdb motif atlas — a vdjtools v2 explorer
 
-        A **metaclonotype** is a family of junctions that differ by a residue or two, share V and J,
+        A **paratope motif** is a family of junctions that differ by a residue or two, share V and J,
         and bind the same epitope. A **position weight matrix** describes one. The problem with
         showing a PWM directly is that the V gene fixes the first few residues and the J gene the
         last few, so `CASS` and `YEQYF` tower over the antigen-driven middle.
@@ -357,7 +357,7 @@ def _(M, gal, load_control, members_all, members_to_frame, mo, pl):
     _frame = M.motif_frame(_mem)
     _logo = M.motif_logo(M.motif_pwm(_frame, background=_ctl, locus="TRB"))
     _scores = M.motif_scores(_logo)
-    _summary = (_mem.group_by("meta_id")
+    _summary = (_mem.group_by("motif_id")
                 .agg(pl.len().alias("size"), pl.col("v_call").mode().first().alias("v_call"),
                      pl.col("j_call").mode().first().alias("j_call"),
                      pl.col("cid").first()))
@@ -379,9 +379,9 @@ def _(mo):
           null from the bundled recombination model, which over-flags) and `"parent"` (the donor's
           own repertoire, the differential null) answer different questions, so `motif_pwm` makes
           you say which.
-        - Glyph opacity marks per-letter significance, but members of a metaclonotype are
+        - Glyph opacity marks per-letter significance, but members of a paratope motif are
           edit-connected **by construction** and so are not independent draws. That test sets
-          emphasis; the inferential test at the metaclonotype level is `tcrnet` / `alice`.
+          emphasis; the inferential test at the paratope motif level is `tcrnet` / `alice`.
         - VDJdb's `csz` is release-dependent (1,054 here, 662 in the 2023 archive). Never hardcode it.
         """
     )

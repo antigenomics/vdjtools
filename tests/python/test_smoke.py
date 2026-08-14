@@ -35,7 +35,7 @@ def test_antigenomics_engines_are_base_dependencies(engine):
     Every capability vdjtools advertises is delegated to one of them and none has a fallback:
     arda → germline reference + model engine (mirpy depends on vdjtools *for* the germline);
     seqtree → fuzzy search / e-values (preprocess.correct, similarity overlap, TCRnet);
-    vdjmatch → overlap + TCRnet + metaclonotypes. If any regresses to an optional extra, a
+    vdjmatch → overlap + TCRnet + paratope motifs. If any regresses to an optional extra, a
     plain install silently loses documented functionality with an ImportError.
     """
     from importlib.metadata import requires

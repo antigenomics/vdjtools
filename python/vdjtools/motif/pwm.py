@@ -1,6 +1,6 @@
-"""Position weight matrices for metaclonotypes, and the background they are read against.
+"""Position weight matrices for paratope motifs, and the background they are read against.
 
-A plain information-content logo of a metaclonotype is dominated by its germline: the V gene fixes
+A plain information-content logo of a paratope motif is dominated by its germline: the V gene fixes
 the first few residues and the J gene the last few, so ``CASS`` and ``YEQYF`` tower over whatever
 the antigen actually selected. The fix is to read the observed column distribution ``f`` against a
 **matched background** ``q`` -- what recombination plus ordinary selection would put at that
@@ -8,9 +8,9 @@ position for that V, that J and that length -- and plot the difference. Germline
 collapse to zero and the motif is what is left.
 
 This module computes both, plus the pieces that make either trustworthy at the sizes real
-metaclonotypes come in (VDJdb releases clusters at 5 members).
+paratope motifs come in (VDJdb releases clusters at 5 members).
 
-**The frame.** Members of one metaclonotype need not share a length, and a position weight matrix
+**The frame.** Members of one paratope motif need not share a length, and a position weight matrix
 needs a column index. :func:`seqtree.embed_in_frame` supplies one: a single contiguous gap block
 opening at a fixed frame column ``c``, so columns ``[0, c)`` are left-anchored on the V side and the
 rest right-anchored on the J side. ``c`` is swept over its whole admissible range and chosen to
@@ -20,7 +20,7 @@ smeared across five at the fixed "block after residue 3-4" rule. :func:`frame_de
 any single-block frame fits at all.
 
 **The background is a mixture, not a lookup.** The obvious implementation -- match the
-metaclonotype's plurality V and J and read one background cell -- is wrong whenever the members are
+paratope motif's plurality V and J and read one background cell -- is wrong whenever the members are
 not all that V and J, and they usually are not. VDJdb's own ``H.B.GILGFVFTL.1`` spans 16 J calls
 with the plurality at only 30.4%; scoring it against a pure TRBJ2-7 background renders germline J
 differences as selection. Instead the background is mixed over the members' own ``(V, J, L)``
@@ -42,10 +42,10 @@ one. The Miller-Madow form on the *observed* support charges nothing for a conse
 null below ``ic_min_neff`` (default 5, matching VDJdb's own ``csz >= 5`` release threshold): a
 one-member cluster must not draw a full-height column.
 
-WARNING: members of a metaclonotype are edit-scope connected **by construction**, so they are not
+WARNING: members of a paratope motif are edit-scope connected **by construction**, so they are not
 independent draws. Both the entropy correction and the per-letter binomial here are therefore
 anti-conservative. ``q_value`` sets glyph emphasis; it is not an inferential claim about the motif.
-The inferential test at the metaclonotype level is :func:`vdjtools.overlap.tcrnet.tcrnet` or
+The inferential test at the paratope motif level is :func:`vdjtools.overlap.tcrnet.tcrnet` or
 :func:`vdjtools.overlap.alice.alice`.
 """
 from __future__ import annotations
@@ -82,7 +82,7 @@ def frame_scan(seqs: "list[str]", *, gap: str = GAP) -> pl.DataFrame:
     the V side and the rest right-anchored on the J side. Which ``c`` is right is not a convention
     to pick once; it depends on where the motif is anchored, and it is decided by the members.
 
-    Measured on synthetic metaclonotypes spanning lengths 12-16, 300 members, with a two-residue
+    Measured on synthetic paratope motifs spanning lengths 12-16, 300 members, with a two-residue
     motif that cannot arise by chance:
 
     ==========================  ==========  =======================================================
@@ -134,7 +134,7 @@ def frame_depth(scan: pl.DataFrame) -> float:
     """How much the best frame column beats the worst, as a fraction: ``1 - H_min / H_max``.
 
     A deep curve means the members agree on where the gap belongs, so the frame is meaningful.
-    A flat one means they do not, and the metaclonotype should be split by length or represented
+    A flat one means they do not, and the paratope motif should be split by length or represented
     some other way. Measured on the synthetic series in :func:`frame_scan`: 0.470 (V-anchored),
     0.351 (J-anchored), 0.232 (offset varies), 0.215 (no motif at all).
 
@@ -148,7 +148,7 @@ def frame_depth(scan: pl.DataFrame) -> float:
 
 
 def _fit_frame(seqs: "list[str]", c: int | None) -> "tuple[int, int, float]":
-    """``(c, width, depth)`` for one metaclonotype's members.
+    """``(c, width, depth)`` for one paratope motif's members.
 
     Equal-length members have no gap block, so ``c`` is irrelevant and the depth is 0 by definition.
     Otherwise ``c`` minimises summed column entropy over the whole admissible range (see
@@ -168,10 +168,10 @@ def _fit_frame(seqs: "list[str]", c: int | None) -> "tuple[int, int, float]":
 def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
                 junction_col: str = JUNCTION_AA, c: int | None = None,
                 max_lengths: int = 5) -> pl.DataFrame:
-    """Embed every metaclonotype's members into a common column frame.
+    """Embed every paratope motif's members into a common column frame.
 
     Args:
-        members: Membership frame from :func:`vdjtools.motif.pipeline.discover` — needs ``meta_id``
+        members: Membership frame from :func:`vdjtools.motif.pipeline.discover` — needs ``motif_id``
             and ``junction_aa``, and uses ``v_call`` / ``j_call`` / ``weight`` when present.
         weight: ``"uniform"`` (default, one vote per unique clonotype) or ``"count"``
             (``duplicate_count``). Uniform is the default because the control pools are sampled over
@@ -180,22 +180,22 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
             weighting collapses a profile onto its largest clone. A per-member ``weight`` column
             (from ``discover``'s extension stage) multiplies either choice.
         junction_col: Sequence column to embed.
-        c: Force the frame column instead of fitting it. Applies to every metaclonotype.
-        max_lengths: Refuse a metaclonotype spanning more than this many distinct lengths. A single
+        c: Force the frame column instead of fitting it. Applies to every paratope motif.
+        max_lengths: Refuse a paratope motif spanning more than this many distinct lengths. A single
             gap block cannot honestly represent a wide length mixture; split it by length instead.
 
     Returns:
-        ``meta_id, member_id, junction_aa, v_call, j_call, length, weight, embedded, frame_c,
+        ``motif_id, member_id, junction_aa, v_call, j_call, length, weight, embedded, frame_c,
         frame_width, frame_depth`` — one row per member, ``embedded`` the frame-width string with
         its gap block, and ``frame_depth`` (see :func:`frame_depth`) how well any single-block frame
-        fits these members at all. A depth near 0 on a multi-length metaclonotype means no column
+        fits these members at all. A depth near 0 on a multi-length paratope motif means no column
         frame aligns them; split by length rather than trusting the columns.
 
     Raises:
-        ValueError: If ``meta_id`` or ``junction_col`` is missing, or a metaclonotype spans more
+        ValueError: If ``motif_id`` or ``junction_col`` is missing, or a paratope motif spans more
             than ``max_lengths`` distinct lengths.
     """
-    for col in ("meta_id", junction_col):
+    for col in ("motif_id", junction_col):
         if col not in members.columns:
             raise ValueError(f"members must carry {col!r}")
 
@@ -203,22 +203,22 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
 
     w_in = members["weight"].to_list() if "weight" in members.columns else None
     out = []
-    for sub in members.partition_by("meta_id", maintain_order=True):
-        mid = sub.row(0, named=True)["meta_id"]
+    for sub in members.partition_by("motif_id", maintain_order=True):
+        mid = sub.row(0, named=True)["motif_id"]
         seqs = sub[junction_col].to_list()
         n_len = len(set(map(len, seqs)))
         if n_len > max_lengths:
             raise ValueError(
-                f"meta_id {mid} spans {n_len} distinct junction lengths (max_lengths="
+                f"motif_id {mid} spans {n_len} distinct junction lengths (max_lengths="
                 f"{max_lengths}). One contiguous gap block cannot represent that honestly -- "
-                "split the metaclonotype by length, or raise max_lengths deliberately.")
+                "split the paratope motif by length, or raise max_lengths deliberately.")
         cc, width, depth = _fit_frame(seqs, c)
         base = (np.ones(len(seqs)) if weight == "uniform"
                 else sub[COUNT].to_numpy().astype(float))
         if w_in is not None:
             base = base * sub["weight"].to_numpy().astype(float)
         out.append(sub.select(
-            pl.col("meta_id"),
+            pl.col("motif_id"),
             pl.col(junction_col).alias(JUNCTION_AA),
             *( [pl.col(V_CALL)] if V_CALL in sub.columns else [pl.lit(None, pl.Utf8).alias(V_CALL)]),
             *( [pl.col(J_CALL)] if J_CALL in sub.columns else [pl.lit(None, pl.Utf8).alias(J_CALL)]),
@@ -231,13 +231,13 @@ def motif_frame(members: pl.DataFrame, *, weight: str = "uniform",
             pl.lit(depth, dtype=pl.Float64).alias("frame_depth"),
         ))
     if not out:
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "member_id": pl.UInt32,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "member_id": pl.UInt32,
                                     JUNCTION_AA: pl.Utf8, V_CALL: pl.Utf8, J_CALL: pl.Utf8,
                                     "length": pl.Int32, "weight": pl.Float64,
                                     "embedded": pl.Utf8, "frame_c": pl.Int32,
                                     "frame_width": pl.Int32, "frame_depth": pl.Float64})
     return pl.concat(out).with_row_index("member_id").select(
-        "meta_id", "member_id", JUNCTION_AA, V_CALL, J_CALL, "length", "weight", "embedded",
+        "motif_id", "member_id", JUNCTION_AA, V_CALL, J_CALL, "length", "weight", "embedded",
         "frame_c", "frame_width", "frame_depth")
 
 
@@ -281,7 +281,7 @@ def _embed_matrix(q: np.ndarray, width: int, c: int, length: int) -> np.ndarray:
 
 
 class _Background:
-    """The ``(V, J, L)`` background ladder over one repertoire, cached across metaclonotypes.
+    """The ``(V, J, L)`` background ladder over one repertoire, cached across paratope motifs.
 
     Level 3 is the exact ``(V, J, L)`` cell, level 2 the V-only or J-only cell (chosen by which side
     of the frame column the position sits on), level 1 the length-only cell, and level 0 the pooled
@@ -398,7 +398,7 @@ def _resolve_background(background, *, control, model, parent, species, locus, n
 def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
               locus: str | None = None, kappa: float = 1.0, control=None, model=None,
               parent=None, n_model: int = 200_000, seed: int = 0) -> pl.DataFrame:
-    """Foreground and matched background frequencies, one row per ``(meta_id, position, symbol)``.
+    """Foreground and matched background frequencies, one row per ``(motif_id, position, symbol)``.
 
     Args:
         frame: Output of :func:`motif_frame`.
@@ -421,7 +421,7 @@ def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
         seed: Generation seed for ``background="model"``.
 
     Returns:
-        ``meta_id, position, symbol, count, freq, bg_freq, bg_lambda, gap_frac, n_eff, n_eff_col,
+        ``motif_id, position, symbol, count, freq, bg_freq, bg_lambda, gap_frac, n_eff, n_eff_col,
         frame_c, frame_width, bg_source, bg_qmin`` — ``freq`` over all 21 symbols summing to 1 per
         column, ``bg_freq`` likewise, and ``bg_qmin`` the level-0 floor that bounds the enrichment
         height.
@@ -431,7 +431,7 @@ def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
             ``parent=``.
     """
     if frame.is_empty():
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "position": pl.Int32, "symbol": pl.Utf8,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "position": pl.Int32, "symbol": pl.Utf8,
                                     "count": pl.Float64, "freq": pl.Float64,
                                     "bg_freq": pl.Float64, "bg_lambda": pl.Float64,
                                     "gap_frac": pl.Float64, "n_eff": pl.Float64,
@@ -445,9 +445,9 @@ def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
     qmin = float(bg.q0.min())
 
     rows = []
-    for sub in frame.partition_by("meta_id", maintain_order=True):
+    for sub in frame.partition_by("motif_id", maintain_order=True):
         r0 = sub.row(0, named=True)
-        mid, c, width = r0["meta_id"], int(r0["frame_c"]), int(r0["frame_width"])
+        mid, c, width = r0["motif_id"], int(r0["frame_c"]), int(r0["frame_width"])
         w = sub["weight"].to_numpy().astype(float)
         W = w.sum()
         if W <= 0:                       # every member down-weighted to zero (all extended, w_ext=0)
@@ -478,7 +478,7 @@ def motif_pwm(frame: pl.DataFrame, *, background, species: str = "human",
                              n_eff, n_eff * (1.0 - gap[j]), c, width, source, qmin))
 
     return pl.DataFrame(rows, orient="row", schema=[
-        ("meta_id", pl.Int64), ("position", pl.Int32), ("symbol", pl.Utf8),
+        ("motif_id", pl.Int64), ("position", pl.Int32), ("symbol", pl.Utf8),
         ("count", pl.Float64), ("freq", pl.Float64), ("bg_freq", pl.Float64),
         ("bg_lambda", pl.Float64), ("gap_frac", pl.Float64), ("n_eff", pl.Float64),
         ("n_eff_col", pl.Float64), ("frame_c", pl.Int32), ("frame_width", pl.Int32),
@@ -522,7 +522,7 @@ def motif_logo(pwm: pl.DataFrame, *, alpha: float = 20.0, fdr: float = 0.05,
     # before 'A', putting the gap at index 0 while _AA_IDX puts it at 20 -- silently mis-indexing
     # every reshaped matrix below.
     df = (pwm.with_columns(pl.col("symbol").replace_strict(_AA_IDX).alias("_rank"))
-          .sort(["meta_id", "position", "_rank"]).drop("_rank"))
+          .sort(["motif_id", "position", "_rank"]).drop("_rank"))
     n_sym = len(ALPHABET)
     n_col = df.height // n_sym
     f = df["freq"].to_numpy().reshape(n_col, n_sym)
@@ -579,7 +579,7 @@ def motif_logo(pwm: pl.DataFrame, *, alpha: float = 20.0, fdr: float = 0.05,
     p = np.where(family, p, np.nan)
 
     qv = np.full(p.shape, np.nan)
-    meta = df["meta_id"].to_numpy().reshape(n_col, n_sym)[:, 0]
+    meta = df["motif_id"].to_numpy().reshape(n_col, n_sym)[:, 0]
     for mid in np.unique(meta):
         sel = meta == mid
         block = p[sel]
@@ -610,34 +610,34 @@ def motif_logo(pwm: pl.DataFrame, *, alpha: float = 20.0, fdr: float = 0.05,
 
 
 def motif_columns(logo: pl.DataFrame) -> pl.DataFrame:
-    """One row per ``(meta_id, position)``: the column-level scores and the consensus letter."""
+    """One row per ``(motif_id, position)``: the column-level scores and the consensus letter."""
     if logo.is_empty():
         return logo
     return (logo.filter(pl.col("symbol") != GAP)
-            .group_by(["meta_id", "position"])
+            .group_by(["motif_id", "position"])
             .agg(pl.col("ic").first(), pl.col("jsd").first(), pl.col("gap_frac").first(),
                  pl.col("n_eff_col").first(), pl.col("k_obs").first(),
                  pl.col("symbol").sort_by("freq_res", descending=True).first().alias("consensus"),
                  pl.col("h_sel").filter(pl.col("h_sel") > 0).sum().alias("h_sel_up"),
                  pl.col("h_sel").filter(pl.col("h_sel") < 0).sum().alias("h_sel_down"),
                  pl.col("supported").sum().alias("n_supported"))
-            .sort(["meta_id", "position"]))
+            .sort(["motif_id", "position"]))
 
 
 def motif_scores(logo: pl.DataFrame) -> pl.DataFrame:
-    """One row per metaclonotype: divergence from background, size, and the consensus string.
+    """One row per paratope motif: divergence from background, size, and the consensus string.
 
     ``d_js_mean`` is the occupancy-weighted mean column JSD and is the default gallery sort key —
-    it is bounded in [0, 1] and comparable across metaclonotypes of different widths, which
+    it is bounded in [0, 1] and comparable across paratope motifs of different widths, which
     ``d_js`` (the sum) is not.
     """
     if logo.is_empty():
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "d_js": pl.Float64,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "d_js": pl.Float64,
                                     "d_js_mean": pl.Float64, "n_eff": pl.Float64,
                                     "width": pl.Int32, "consensus": pl.Utf8})
     cols = motif_columns(logo)
     return (cols.with_columns((1.0 - pl.col("gap_frac")).alias("_occ"))
-            .group_by("meta_id")
+            .group_by("motif_id")
             .agg((pl.col("jsd") * pl.col("_occ")).sum().alias("d_js"),
                  pl.col("_occ").sum().alias("_occ_sum"),
                  pl.col("n_eff_col").max().alias("n_eff"),
@@ -645,7 +645,7 @@ def motif_scores(logo: pl.DataFrame) -> pl.DataFrame:
                  pl.col("consensus").sort_by("position").str.join("").alias("consensus"))
             .with_columns((pl.col("d_js") / pl.col("_occ_sum")).alias("d_js_mean"))
             .drop("_occ_sum")
-            .select("meta_id", "d_js", "d_js_mean", "n_eff", "width", "consensus")
+            .select("motif_id", "d_js", "d_js_mean", "n_eff", "width", "consensus")
             .sort("d_js_mean", descending=True))
 
 
@@ -683,7 +683,7 @@ def germline_source(frame: pl.DataFrame, *, v_end: str = "v_end", j_start: str =
             infers it from ``v_call``.
 
     Returns:
-        ``meta_id, position, frac_v, frac_nd, frac_j, frac_vj, frac_unknown, source`` — the five
+        ``motif_id, position, frac_v, frac_nd, frac_j, frac_vj, frac_unknown, source`` — the five
         fractions on one denominator (all members, with unresolved boundaries carried explicitly in
         ``frac_unknown``) so they sum to 1, and ``source`` the plurality class.
 
@@ -697,9 +697,9 @@ def germline_source(frame: pl.DataFrame, *, v_end: str = "v_end", j_start: str =
                 "motif.pwm.infer_boundaries(frame, model) first.")
 
     rows = []
-    for sub in frame.partition_by("meta_id", maintain_order=True):
+    for sub in frame.partition_by("motif_id", maintain_order=True):
         r0 = sub.row(0, named=True)
-        mid, c, width = r0["meta_id"], int(r0["frame_c"]), int(r0["frame_width"])
+        mid, c, width = r0["motif_id"], int(r0["frame_c"]), int(r0["frame_width"])
         loc = locus or (r0[V_CALL][:3] if r0[V_CALL] else "TRB")
         nd = "ND" if loc in _HAS_D else "N"
         acc = np.zeros((width, 5))                       # V, ND/N, J, VJ, unknown
@@ -731,12 +731,12 @@ def germline_source(frame: pl.DataFrame, *, v_end: str = "v_end", j_start: str =
         for j in range(width):
             rows.append((mid, j, *acc[j].tolist(), names[int(np.argmax(acc[j]))]))
     if not rows:
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "position": pl.Int32,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "position": pl.Int32,
                                     "frac_v": pl.Float64, "frac_nd": pl.Float64,
                                     "frac_j": pl.Float64, "frac_vj": pl.Float64,
                                     "frac_unknown": pl.Float64, "source": pl.Utf8})
     return pl.DataFrame(rows, orient="row", schema=[
-        ("meta_id", pl.Int64), ("position", pl.Int32), ("frac_v", pl.Float64),
+        ("motif_id", pl.Int64), ("position", pl.Int32), ("frac_v", pl.Float64),
         ("frac_nd", pl.Float64), ("frac_j", pl.Float64), ("frac_vj", pl.Float64),
         ("frac_unknown", pl.Float64), ("source", pl.Utf8)])
 
@@ -753,7 +753,7 @@ def infer_boundaries(frame: pl.DataFrame, model=None, *, locus: str | None = Non
         j_start_aa = L_aa - 1 - (L_nt - JStart - 2) // 3
 
     This is the part only vdjtools can do: VDJdb ships boundaries for its own clusters, but a
-    metaclonotype discovered in someone's repertoire has none.
+    paratope motif discovered in someone's repertoire has none.
 
     Args:
         frame: Output of :func:`motif_frame`.
@@ -808,12 +808,12 @@ def _demo() -> None:
     """The identities that make the enrichment logo meaningful, checked on synthetic data."""
     rng = np.random.default_rng(0)
     aa = list(AA)
-    # A background repertoire with no motif, and a "metaclonotype" drawn from the same process.
+    # A background repertoire with no motif, and a "paratope motif" drawn from the same process.
     bgseqs = ["C" + "".join(rng.choice(aa, 11)) + "F" for _ in range(4000)]
     rep = pl.DataFrame({JUNCTION_AA: bgseqs, V_CALL: ["TRBV19"] * len(bgseqs),
                         J_CALL: ["TRBJ2-7"] * len(bgseqs)})
     members = pl.DataFrame({
-        "meta_id": [0] * 40,
+        "motif_id": [0] * 40,
         JUNCTION_AA: bgseqs[:40],
         V_CALL: ["TRBV19"] * 40, J_CALL: ["TRBJ2-7"] * 40,
     })
@@ -824,7 +824,7 @@ def _demo() -> None:
 
     # Mixed lengths: the gap identity q[j,gap] == f[j,gap] must hold EXACTLY.
     mixed = pl.DataFrame({
-        "meta_id": [1] * 6,
+        "motif_id": [1] * 6,
         JUNCTION_AA: ["CASSLGQAYEQYF", "CASSLGQAYEQYF", "CASSLGQYEQYF",
                       "CASSLGQYEQYF", "CASSLGAYEQYF", "CASSLGQAAYEQYF"],
         V_CALL: ["TRBV19"] * 6, J_CALL: ["TRBJ2-7"] * 6})
@@ -852,7 +852,7 @@ def _demo() -> None:
             assert abs(r["s"] - (1 - r["gap_frac"]) * r["ic"]) < 1e-9
 
     # IC is gated: one member must not draw a full-height column.
-    one = pl.DataFrame({"meta_id": [2], JUNCTION_AA: ["CASSLGQAYEQYF"],
+    one = pl.DataFrame({"motif_id": [2], JUNCTION_AA: ["CASSLGQAYEQYF"],
                         V_CALL: ["TRBV19"], J_CALL: ["TRBJ2-7"]})
     ol = motif_logo(motif_pwm(motif_frame(one), background=rep))
     assert ol["ic"].is_null().all() or ol["ic"].is_nan().all()

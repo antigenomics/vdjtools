@@ -115,7 +115,7 @@ exact** screen (`vdjtools.biomarker.fisher_association`) for public TCRβ chains
 associated with **CMV serostatus** or **HLA-A\*02**, validated live against a local
 **VDJdb** dump by CMV epitope + HLA allele. The two options of the method are
 interactive dropdowns — the **V/J-match requirement** (CDR3 / +V / +V+J) and
-**exact vs 1-mismatch** CDR3 matching (metaclonotypes) — plus phenotype,
+**exact vs 1-mismatch** CDR3 matching (paratope motifs) — plus phenotype,
 min-incidence, and the significance threshold. It rediscovers known CMV clones
 (e.g. `CASSLAPGATNEKLFF` ↔ pp65 `NLVPMVATV` / HLA-A\*02:01) from raw repertoires.
 
@@ -137,7 +137,7 @@ streamed into a hive-partitioned Parquet dataset one sample at a time (`ingest_c
 as one out-of-core LazyFrame (`scan_cohort`), and the per-feature Fisher tests are vectorised
 through the hypergeometric tail — the cohort never fully in RAM (peak RSS reported per step). A
 **subjects** slider scales toward the full 786; **CMV** is one-tailed, **HLA-A\*02** two-tailed,
-each with an inline volcano and a VDJdb overlay, plus an optional 1-mismatch metaclonotype screen.
+each with an inline volcano and a VDJdb overlay, plus an optional 1-mismatch paratope motif screen.
 The interactive, condition×test×scope companion is [`emerson_biomarker.py`](emerson_biomarker.py).
 
 ```bash
@@ -165,12 +165,50 @@ A [marimo](https://marimo.io) notebook tracking clonotypes across **vaccination 
 courses** (yellow-fever [`isalgo/airr_yfv19`](https://huggingface.co/datasets/isalgo/airr_yfv19),
 influenza `isalgo/airr_flu_vac`, TBE `isalgo/airr_tbev_vac`) with `vdjtools.dynamics`: the paired
 within-donor expansion test (`test_pair` → emergent / expanded / persistent / contracted /
-vanishing) as sunken/alluvial and trajectory plots, metaclonotype-grouped testing, and the
+vanishing) as sunken/alluvial and trajectory plots, paratope motif-grouped testing, and the
 **VDJtrack recapture model** (`capture_rates` / `capture_test`, Beta credible bands).
 
 ```bash
 pip install -e ".[examples]"
 marimo edit examples/vaccination_tracking.py
+```
+
+## `motif_gallery.py` — the paratope motif gallery (start here)
+
+A [marimo](https://marimo.io) notebook with the three views that make a set of paratope motifs
+readable: the **similarity graph** with every community outlined (and the same layout recoloured by
+the true epitope, so you can see community detection recover specificity blind); the **motif tree**,
+a dendrogram with each motif's logo drawn on its own leaf; and the **logos**, read against a
+V/J/length-matched background so germline `CASS…YEQYF` collapses. It also shows how junctions of
+different lengths share one column frame — the ankylosing-spondylitis TRBV9 family spans lengths 14
+and 15 in one motif, and the shaded column marks where they differ — and closes with the VDJdb
+enrichment test (`motif.enrich`) that has to come before any claim about what a match means.
+
+```bash
+pip install -e ".[examples]"
+marimo edit examples/motif_gallery.py
+```
+
+## `motif_atlas.py` — VDJdb's own motifs, validated column for column
+
+Builds PWMs for VDJdb's epitope-specific clusters and checks them against the shipped
+`motif_pwms.txt`, which a separate R pipeline generates — so agreement is a real check. Also
+demonstrates the three things that file gets wrong (`I.norm` is a cross-entropy; the background is
+matched to the plurality V/J; `freq` does not sum to 1 per column).
+
+```bash
+pip install -e ".[examples]"
+marimo edit examples/motif_atlas.py
+```
+
+## `motif_vaccination.py` — day 0 vs day 7/15
+
+Discovery on yellow-fever, TBE and influenza vaccinee repertoires, with the resulting paratope
+motifs matched to VDJdb under each donor's own HLA.
+
+```bash
+pip install -e ".[examples]"
+marimo edit examples/motif_vaccination.py
 ```
 
 ## `ankspond_motif.py` — the ankylosing-spondylitis "AS27" motif
@@ -179,7 +217,7 @@ A [marimo](https://marimo.io) notebook reproducing the Komech 2018 **TRBV9 / TRB
 in ankylosing spondylitis on [`isalgo/airr_ankspond`](https://huggingface.co/datasets/isalgo/airr_ankspond)
 (60 donors), with the disease-vs-HLA-B27-carriage contrast — B27 is 26/27 confounded with AS, so
 only the B27-matched comparison separates disease from carriage (AS/B27+ 16/26 vs HD/B27+ 1/12,
-OR ≈ 17.6) — plus a metaclonotype family view.
+OR ≈ 17.6) — plus a paratope motif family view.
 
 ```bash
 pip install -e ".[examples,overlap]"

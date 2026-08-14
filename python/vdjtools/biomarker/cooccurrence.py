@@ -340,9 +340,9 @@ def _bincount(m_a: np.ndarray, m_b: np.ndarray) -> np.ndarray:
 def _empty(idcols) -> pl.DataFrame:
     """Empty frame whose schema matches a non-empty one.
 
-    ``idcols`` is ``key`` (exact) or ``["meta_id"]`` (1mm) — the caller must pass what
+    ``idcols`` is ``key`` (exact) or ``["motif_id"]`` (1mm) — the caller must pass what
     ``_feature_frame`` actually produced, else the empty and non-empty schemas disagree and
-    ``r.select("a_meta_id")`` raises only when a run happens to find nothing.
+    ``r.select("a_motif_id")`` raises only when a run happens to find nothing.
     """
     cols = {f"{s}_{c}": pl.Series([], dtype=pl.String) for s in ("a", "b") for c in idcols}
     cols.update(n=pl.Series([], dtype=pl.Int64), n_a=pl.Series([], dtype=pl.Int64),

@@ -55,7 +55,7 @@ lands. **All three antigenomics engines are BASE deps**: `arda-mapper` (v2.4.0),
 deliver it.* Every advertised capability delegates to one of the three and none has a fallback —
 arda → germline reference + model engine (mirpy depends on vdjtools *for* the germline); seqtree →
 fuzzy search/e-values (`preprocess.correct`, similarity overlap, TCRnet); vdjmatch → overlap,
-TCRnet, metaclonotypes. All are imported lazily, so `import vdjtools` stays light; between them
+TCRnet, paratope motifs. All are imported lazily, so `import vdjtools` stays light; between them
 they add only `requests`. mmseqs2 is needed only for arda's annotate path. `[model]`/`[preprocess]`
 are kept-but-empty aliases so existing pins still resolve; `[overlap]` now carries only
 scikit-learn (MDS; `hclust` works without it). `test_smoke.py` pins this contract.

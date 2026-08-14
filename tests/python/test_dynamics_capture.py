@@ -1,4 +1,4 @@
-"""Tests for the VDJtrack capture model + metaclonotype-grouped dynamics."""
+"""Tests for the VDJtrack capture model + paratope motif-grouped dynamics."""
 import numpy as np
 import polars as pl
 import pytest
@@ -12,7 +12,7 @@ from vdjtools.dynamics import (
     poisson_capture,
     size_class,
 )
-from vdjtools.dynamics import test_metaclonotypes as run_metaclonotypes  # aliased: pytest collects test_*
+from vdjtools.dynamics import test_paratope_motifs as run_paratope_motifs  # aliased: pytest collects test_*
 from vdjtools.io.schema import COUNT, J_CALL, JUNCTION_AA, V_CALL
 
 
@@ -102,22 +102,22 @@ def test_capture_test_null_when_groups_equal():
     assert g["p_value"][0] > 0.05                         # no spurious signal
 
 
-# --------------------------------------------------------------------------- metaclonotype grouping
+# --------------------------------------------------------------------------- paratope motif grouping
 @pytest.fixture
 def _vdjmatch():
     pytest.importorskip("vdjmatch")
 
 
-def test_metaclonotypes_collapses_1mm_family(_vdjmatch):
+def test_paratope_motifs_collapses_1mm_family(_vdjmatch):
     rng = np.random.default_rng(0)
     AA = list("ACDEFGHIKLMNPQRSTVWY")
     fam = [f"CASSL{c}PGATNEKLFF" for c in "AGSTNDEQ"]     # 1 substitution apart
     bg = ["CASR" + "".join(rng.choice(AA, 6)) + "QYF" for _ in range(200)]
     a = _frame(fam + bg, [3] * len(fam) + [100] * len(bg), v="TRBV7-2", j="TRBJ1-1")
     b = _frame(fam + bg, [300] * len(fam) + [100] * len(bg), v="TRBV7-2", j="TRBJ1-1")
-    res = run_metaclonotypes(a, b, neff=None)
+    res = run_paratope_motifs(a, b, neff=None)
     fam_row = res.filter(pl.col("n_variants") >= len(fam))
-    assert fam_row.height == 1                            # the family is ONE metaclonotype
+    assert fam_row.height == 1                            # the family is ONE paratope motif
     assert fam_row["dynamics"][0] == "expanded"
     assert fam_row["count_b"][0] > fam_row["count_a"][0]
 

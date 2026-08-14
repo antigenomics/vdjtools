@@ -1,8 +1,8 @@
-# vdjtools — metaclonotypes in vaccination: what is convergent after a vaccine that was not before.
+# vdjtools — paratope motifs in vaccination: what is convergent after a vaccine that was not before.
 # Reactive marimo app over three public TCRb vaccination time courses (yellow fever
 # `isalgo/airr_yfv19`, TBE virus `isalgo/airr_tbev_vac`, influenza `isalgo/airr_flu_vac`). Pick a
 # donor and a post-vaccination day, run the differential TCRnet against that donor's own day 0,
-# cluster the survivors into metaclonotypes, and read their logos. A replicate-vs-replicate
+# cluster the survivors into paratope motifs, and read their logos. A replicate-vs-replicate
 # negative control and a depth-matching control run alongside, because without them this design
 # manufactures findings. Run with:
 #     marimo edit examples/motif_vaccination.py
@@ -16,7 +16,7 @@ app = marimo.App(width="medium")
 def _(mo):
     mo.md(
         r"""
-        # Metaclonotypes in vaccination — a vdjtools v2 explorer
+        # Paratope motifs in vaccination — a vdjtools v2 explorer
 
         A vaccine drives a **clonal response**, and that response is convergent: several clonotypes
         that differ by a residue or two, sharing V and J, expand together because they see the same
@@ -33,7 +33,7 @@ def _(mo):
            same blood, the same day; anything found here is noise.
         2. **Depth matching.** A deeper library yields more neighbours for purely combinatorial
            reasons. Measured in the influenza donor below, the raw day-5 contrast gives 43
-           metaclonotypes against 7 in the negative control — which reads as a strong response and
+           paratope motifs against 7 in the negative control — which reads as a strong response and
            is **entirely a depth artefact**: matched to day-0 read depth it becomes 10 against 11.
         """
     )
@@ -160,7 +160,7 @@ def _(M, build_grouped_control, day_pick, depth_match, donor_pick, downsample, f
             m, s = M.discover(used, preset=preset_pick.value, control=gc, locus="TRB", min_size=3)
         return {"arm": label, "reads": int(df["duplicate_count"].sum()),
                 "used_reads": int(used["duplicate_count"].sum()), "clonotypes": used.height,
-                "metaclonotypes": s.height, "size_ge_5": s.filter(pl.col("size") >= 5).height}, m, s
+                "paratope_motifs": s.height, "size_ge_5": s.filter(pl.col("size") >= 5).height}, m, s
 
     _post, members, summary = _run(_load(_file(day_pick.value)), f"day {int(day_pick.value)}")
     rows = [_post]
@@ -180,17 +180,17 @@ def _(M, build_grouped_control, day_pick, depth_match, donor_pick, downsample, f
 
 @app.cell
 def _(arms, mo, pl):
-    _pos = arms.filter(~pl.col("arm").str.contains("NEGATIVE"))["metaclonotypes"][0]
-    _neg = (arms.filter(pl.col("arm").str.contains("NEGATIVE"))["metaclonotypes"][0]
+    _pos = arms.filter(~pl.col("arm").str.contains("NEGATIVE"))["paratope_motifs"][0]
+    _neg = (arms.filter(pl.col("arm").str.contains("NEGATIVE"))["paratope_motifs"][0]
             if arms.height > 1 else None)
     mo.md(
-        (f"The post-vaccination arm gives **{_pos}** metaclonotypes against **{_neg}** in the "
+        (f"The post-vaccination arm gives **{_pos}** paratope motifs against **{_neg}** in the "
          f"replicate negative control. "
          + ("That is a real excess." if _neg is not None and _pos > 2 * max(_neg, 1)
             else "That is **not** a convincing excess — treat any motif below as unsupported for "
                  "this donor and timepoint.")
          ) if _neg is not None else
-        f"The post-vaccination arm gives **{_pos}** metaclonotypes, with no negative control to "
+        f"The post-vaccination arm gives **{_pos}** paratope motifs, with no negative control to "
         "compare against."
     )
     return
@@ -215,7 +215,7 @@ def _(M, d0, members, mo, summary):
     import warnings as _w
 
     if not members.height:
-        gallery = mo.md("*No metaclonotype passed the thresholds for this arm.*")
+        gallery = mo.md("*No paratope motif passed the thresholds for this arm.*")
         logo = scores = None
     else:
         with _w.catch_warnings():
@@ -232,10 +232,10 @@ def _(M, d0, members, mo, summary):
 
 @app.cell
 def _(mo, scores, summary):
-    (mo.ui.table(summary.join(scores, on="meta_id").sort("d_js_mean", descending=True)
-                 .select("meta_id", "size", "v_call", "j_call", "lengths", "freq_sum",
+    (mo.ui.table(summary.join(scores, on="motif_id").sort("d_js_mean", descending=True)
+                 .select("motif_id", "size", "v_call", "j_call", "lengths", "freq_sum",
                          "min_q_value", "d_js_mean", "consensus"),
-                 label="metaclonotypes")
+                 label="paratope_motifs")
      if scores is not None else mo.md(""))
     return
 
@@ -283,10 +283,10 @@ def _(members, mo, pl):
             _hit = (_pairs.select(pl.col("a_cdr3").alias("junction_aa"),
                                   pl.col("b_cdr3").alias("cdr3"))
                     .join(_v.select("cdr3", "epitope", "antigen_species", "mhc_a"), on="cdr3")
-                    .join(members.select("junction_aa", "meta_id"), on="junction_aa")
+                    .join(members.select("junction_aa", "motif_id"), on="junction_aa")
                     .unique())
             matches = mo.ui.table(
-                _hit.group_by(["meta_id", "epitope", "antigen_species", "mhc_a"]).len()
+                _hit.group_by(["motif_id", "epitope", "antigen_species", "mhc_a"]).len()
                 .sort("len", descending=True).head(25),
                 label="VDJdb matches within one substitution (UNRESTRICTED — filter by the donor's "
                       "HLA in the column above before believing any row)")
@@ -306,7 +306,7 @@ def _(mo):
         All three donors below use the differential (own day 0) background, `preset="indel"`, and
         depth matching.
 
-        | study | donor | arm | metaclonotypes | replicate control |
+        | study | donor | arm | paratope motifs | replicate control |
         |---|---|---|---|---|
         | TBE virus | IZ | day 15 | 2 | **0** |
         | TBE virus | IZ | day 60 | 4 | **0** |

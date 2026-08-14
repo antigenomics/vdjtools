@@ -175,12 +175,12 @@ def to_vdjdb_pwm(logo: pl.DataFrame) -> pl.DataFrame:
         logo: Output of :func:`vdjtools.motif.pwm.motif_logo`.
 
     Returns:
-        ``meta_id, position, symbol, freq, I, I_norm, height_I, height_I_norm`` in VDJdb's own
+        ``motif_id, position, symbol, freq, I, I_norm, height_I, height_I_norm`` in VDJdb's own
         units: ``I`` and ``I_norm`` normalised to [0,1] by ``ln 20``, not bits. The gap symbol is
         dropped, since VDJdb's alphabet has no gap.
     """
     if logo.is_empty():
-        return pl.DataFrame(schema={"meta_id": pl.Int64, "position": pl.Int32, "symbol": pl.Utf8,
+        return pl.DataFrame(schema={"motif_id": pl.Int64, "position": pl.Int32, "symbol": pl.Utf8,
                                     "freq": pl.Float64, "I": pl.Float64, "I_norm": pl.Float64,
                                     "height_I": pl.Float64, "height_I_norm": pl.Float64})
     res = logo.filter(pl.col("symbol") != "-")
@@ -188,9 +188,9 @@ def to_vdjdb_pwm(logo: pl.DataFrame) -> pl.DataFrame:
     # log2(20) exactly as VDJdb divides its nats by ln 20 -- the two ratios are identical.
     with_h = res.with_columns(
         (-(pl.col("freq_res") * pl.col("freq_res").log(2)).fill_nan(0.0).fill_null(0.0)
-         .sum().over(["meta_id", "position"])).alias("_H"),
+         .sum().over(["motif_id", "position"])).alias("_H"),
         (-(pl.col("freq_res") * pl.col("bg_freq_res").log(2)).fill_nan(0.0).fill_null(0.0)
-         .sum().over(["meta_id", "position"])).alias("_Hx"),
+         .sum().over(["motif_id", "position"])).alias("_Hx"),
     )
     return with_h.with_columns(
         (1.0 - pl.col("_H") / LOG2_20).alias("I"),
@@ -198,7 +198,7 @@ def to_vdjdb_pwm(logo: pl.DataFrame) -> pl.DataFrame:
     ).with_columns(
         (pl.col("freq_res") * pl.col("I")).alias("height_I"),
         (pl.col("freq_res") * pl.col("I_norm")).alias("height_I_norm"),
-    ).select("meta_id", "position", "symbol",
+    ).select("motif_id", "position", "symbol",
              pl.col("freq_res").alias("freq"), "I", "I_norm", "height_I", "height_I_norm")
 
 
@@ -210,15 +210,15 @@ def members_to_frame(members: pl.DataFrame, *, cid: "str | None" = None) -> pl.D
         cid: Keep only this cluster.
 
     Returns:
-        ``meta_id`` (a dense integer per ``cid``), ``junction_aa``, ``v_call``, ``j_call``,
+        ``motif_id`` (a dense integer per ``cid``), ``junction_aa``, ``v_call``, ``j_call``,
         ``v_end``, ``j_start``, ``cid`` — ready for :func:`vdjtools.motif.pwm.motif_frame`.
         V/J keep the plurality *representative* call, since the per-record call is often
         comma-ambiguous.
     """
     df = members.filter(pl.col("cid") == cid) if cid is not None else members
-    ids = df.select("cid").unique(maintain_order=True).with_row_index("meta_id")
+    ids = df.select("cid").unique(maintain_order=True).with_row_index("motif_id")
     return (df.join(ids, on="cid")
-            .select(pl.col("meta_id").cast(pl.Int64), pl.col(JUNCTION_AA),
+            .select(pl.col("motif_id").cast(pl.Int64), pl.col(JUNCTION_AA),
                     pl.col("v_call_repr").alias(V_CALL), pl.col("j_call_repr").alias(J_CALL),
                     "v_end", "j_start", "cid"))
 

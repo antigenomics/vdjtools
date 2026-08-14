@@ -15,7 +15,7 @@ Three complementary tools:
   **per pair** from that pair's own mean–variance scaling and is not computable from a single
   sample, so there is deliberately no way to spell "normalise the whole cohort to a common
   N_eff" with this API.
-* :func:`test_metaclonotypes` — the same test on **1-Hamming / 1-Levenshtein CDR3 groups**, so a
+* :func:`test_paratope_motifs` — the same test on **1-Hamming / 1-Levenshtein CDR3 groups**, so a
   convergent (near-variant) expansion is tested as one feature.
 * :func:`capture_rates` / :func:`capture_test` — the VDJtrack **recapture model** (Pavlova,
   Zvyagin & Shugay 2024): bin clonotypes by size (singleton/doubleton/tripleton/large), measure
@@ -33,14 +33,14 @@ from .capture import (
     size_class,
 )
 from .expansion import expansion_test
-from .groups import test_metaclonotypes
+from .groups import test_paratope_motifs
 from .paired import DEFAULT_KEY, estimate_neff, test_pair
 
 __all__ = [
     "DEFAULT_KEY",
     "estimate_neff",
     "test_pair",
-    "test_metaclonotypes",
+    "test_paratope_motifs",
     "expansion_test",
     "SIZE_CLASSES",
     "size_class",

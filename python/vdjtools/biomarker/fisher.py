@@ -40,7 +40,7 @@ def fisher_association(
     See :func:`vdjtools.biomarker.association` for the arguments (this fixes ``test="fisher"``).
 
     Returns:
-        One row per tested feature — the key columns (or ``meta_id`` + a representative key and
+        One row per tested feature — the key columns (or ``motif_id`` + a representative key and
         ``n_members`` for ``match="1mm"``) followed by ``incidence, n_pos_present, n_neg_present,
         n_pos, n_neg, odds_ratio, log2_or, p_value, q_value`` (Benjamini-Hochberg) and
         ``direction``, sorted by ``p_value``.
@@ -50,7 +50,7 @@ def fisher_association(
                       productive_only=productive_only, strip_allele=strip_allele,
                       scope=scope, threads=threads)
     key = tuple(key)
-    lead = list(key) if match == "exact" else ["meta_id"]
+    lead = list(key) if match == "exact" else ["motif_id"]
     tail = [] if match == "exact" else [*key, "n_members"]
     order = [*lead, *_LEGACY, *tail]
     return res.select([c for c in order if c in res.columns])

@@ -3,6 +3,67 @@
 Notable changes to vdjtools v2. Releases before 3.0.0 are recorded in the git tags
 (`v2.5.0` … `v2.9.0`) and their commit history.
 
+## 3.8.0 — 2026-08-14
+
+`vdjtools.motif`: paratope motifs, their position weight matrices, and the test that has to come
+before any claim about what a match to VDJdb means.
+
+### Added — `vdjtools.motif`
+
+Discovery (TCRnet prefilter -> V/J-partitioned similarity graph -> communities), the PWM statistics
+(frame sweep, (V,J,L)-stratum background, Miller-Madow-corrected information, signed selection
+heights, column JSD, per-letter BH), rendering (logos, panels, galleries), and VDJdb interop
+(`motif_pwms.txt` / `cluster_members.txt`, both directions). `vdjtools motif presets|discover|logo`.
+`discover_cohort` scores each donor at the scale TCRnet was designed for and pools only the cores;
+pooling a cohort inflates `E` and kills real motifs. `PARATOPE-MOTIF-LOGOS.md` is the porting
+document for mirpy.
+
+### Added — `vdjtools.motif.enrich`, and the CLI `vdjtools motif annotate`
+
+Counting matches to VDJdb is not a result: public, high-Pgen junctions match VDJdb whatever the
+donor. `annotate` / `epitope_enrichment` / `collapse_families` / `hla_enrichment` test a hit list
+against a **control repertoire annotated identically** — never against the database's own
+composition, which `vdjdb-web` rejected deliberately because reachability and record count are
+different things. Beta-Binomial upper tail with the control's counts as a Jeffreys prior, a
+Haldane log2 odds ratio with a Woolf interval, BH `q_value`; both sides conditioned on having
+matched, so depth cancels.
+
+Measured on yellow-fever day-15 paratope motifs: LLWNGPMAV against all VDJdb records is 10/38 vs
+479/10,743 control, log2 OR **+2.98**, q **8.0e-5**, first of 12 epitopes tested and the only
+significant one. Against VDJdb **restricted to its own motif clusters** it is 10/11 vs 192/2,740,
+log2 OR **+6.53**, q **7.3e-11**. Over the ten TBE-cohort donors' day-0 baseline the same machinery
+returns nothing (median log2 OR +0.003 whole-repertoire, -0.42 over their motifs, 0/10 donors
+significant), which is what makes the yellow-fever number worth believing.
+
+`parse_hla`/`hla_matches` follow `vdjdb-web`'s `HlaAllele`: two-field resolution, prefix
+compatibility both ways, an OR across `mhc_a`/`mhc_b`, and non-HLA cells (`B2M`, `H-2Db`) never
+matching. `annotate` raises on an empty database — `vdjmatch.db.load(species="human")` returns zero
+rows (it wants `"HomoSapiens"`), after which every downstream count is a well-formed zero.
+
+### Added — the similarity graph and the motif tree
+
+`plot_graph` draws the graph with every community outlined by a padded, splined hull; `graph_layout`
+relaxes each connected component separately and shelf-packs them, because a motif graph is thousands
+of small components and one global relaxation flattens every one. `plot_motif_tree` puts a
+dendrogram on the left and each motif's logo on its own leaf, placed by the scipy leaf coordinate so
+the two line up exactly; `motif_distance` charges edit distance for a length difference, because for
+many epitopes the junction length *is* part of the motif. `plot_logo` shades partially-occupied
+columns, which is the visual answer to how unequal-length members share one frame, and draws glyphs
+in monospace so a stretched `I` is not a solid black block.
+`examples/motif_gallery.py` is the notebook for all of it.
+
+### Changed — "metaclonotype" is now "paratope motif" everywhere
+
+Repo-wide rename, including the `meta_id` column (now `motif_id`), `biomarker.metaclonotypes` ->
+`biomarker.paratope_motifs`, `dynamics.test_metaclonotypes` -> `dynamics.test_paratope_motifs`, and
+`--meta-id` -> `--motif-id`. No aliases: the old names are gone.
+
+### Changed — `tcrnet` grouping
+
+`grouping=` (`none|l|v|vj|vjl`, default `"vj"`) with backoff, a reusable `build_grouped_control`, the
+rule-of-three floor on `E`, a mass-based sample/control overlap guard, and paralog-aware group keys
+via `model.reference.collapse_paralogs`. `grouping="none"` reproduces pre-3.8 numbers.
+
 ## 3.7.2 — 2026-08-14
 
 Documentation accuracy. No code change.
@@ -563,7 +624,7 @@ scoreable and extendable. See the new [user guide](https://docs.isalgo.dev/vdjto
   `log(recapture) ~ size + group + log(div_ratio)` plus a per-bucket paired t-test across donors.
   Python port of Pavlova, Zvyagin & Shugay, *Front Immunol* 2024
   ([10.3389/fimmu.2024.1321603](https://doi.org/10.3389/fimmu.2024.1321603)).
-- **Metaclonotype-grouped testing** (`dynamics.test_metaclonotypes`) — collapse a 1-Hamming
+- **Paratope motif-grouped testing** (`dynamics.test_paratope_motifs`) — collapse a 1-Hamming
   (`scope="1,0,0,1"`) or 1-Levenshtein (`"1,1,1,1"`) CDR3 ball into one feature before the paired
   test, for power on convergent expansions.
 - **edgeR NB-exact caller** (`dynamics.expansion_test`) — TMM normalization + qCML common

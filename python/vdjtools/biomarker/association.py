@@ -9,7 +9,7 @@ four axes, all sharing the same streamed subject-incidence table:
   or a paired condition combined by Cochran–Mantel–Haenszel (built with
   :mod:`vdjtools.biomarker.condition`);
 - **match scope** — exact ``cdr3aa`` / ``+v`` / ``+v+j`` (the ``key``), a ``fuzzy`` 1-mismatch
-  *search* (each candidate keeps its identity and gains incidence), or ``1mm`` metaclonotypes
+  *search* (each candidate keeps its identity and gains incidence), or ``1mm`` paratope motifs
   (candidates are *merged* into groups);
 - **candidate set** — all public features (``min_incidence`` count or ``min_incidence_frac``
   fraction of subjects), or an explicit ``candidates`` list.
@@ -32,7 +32,7 @@ from ..io import schema as S
 from ..io.cohort import SAMPLE_ID
 from ..overlap.metrics import DEFAULT_KEY
 from . import stats
-from .metaclonotype import metaclonotypes
+from .paratope import paratope_motifs
 
 _TESTS = ("fisher", "chi2", "bayes_logodds", "bayes_bf", "permutation")
 
@@ -81,7 +81,7 @@ def _fuzzy_feature_frame(lf: pl.LazyFrame, key: tuple[str, ...], *, scope: str, 
 
     ``incidence(c) = # subjects carrying ANY feature within `scope` of c`` (itself included).
     The 1-mismatch is an incidence-*estimation* trick, not a grouping: the output is a list of
-    individual biomarker clonotypes. Contrast :func:`metaclonotypes` (``match="1mm"``), which
+    individual biomarker clonotypes. Contrast :func:`paratope_motifs` (``match="1mm"``), which
     MERGES candidates into groups and tests the group — a legitimate but different operation,
     and the one to use *downstream* of a biomarker list, not to build it.
 
@@ -120,7 +120,7 @@ def _feature_frame(cohort: pl.LazyFrame | pl.DataFrame, key: tuple[str, ...], ma
     """Feature-engineer the cohort and resolve the feature id columns.
 
     Returns ``(feat_lf, idcols, rep)`` where ``feat_lf`` has ``[*idcols, sample_id]``, ``idcols``
-    is ``list(key)`` (exact/fuzzy) or ``["meta_id"]`` (1mm), and ``rep`` is the per-metaclonotype
+    is ``list(key)`` (exact/fuzzy) or ``["motif_id"]`` (1mm), and ``rep`` is the per-paratope motif
     representative frame (or ``None``).
     """
     key = tuple(key)
@@ -169,14 +169,14 @@ def _feature_frame(cohort: pl.LazyFrame | pl.DataFrame, key: tuple[str, ...], ma
                                     candidates=candidates)
 
     uniq_keys = lf.select(list(key)).unique().collect()
-    mm = metaclonotypes(uniq_keys, scope=scope, match_v=(S.V_CALL in key),
+    mm = paratope_motifs(uniq_keys, scope=scope, match_v=(S.V_CALL in key),
                         match_j=(S.J_CALL in key), threads=threads)
     kc = lf.group_by(list(key)).agg(pl.col(S.COUNT).sum().alias("_kc")).collect()
     on = [c for c in key if c in mm.columns]
     rep = (mm.join(kc, on=on, how="left").with_columns(pl.col("_kc").fill_null(0))
-           .sort("_kc", descending=True).group_by("meta_id", maintain_order=True)
+           .sort("_kc", descending=True).group_by("motif_id", maintain_order=True)
            .agg([pl.col(c).first().alias(c) for c in key] + [pl.len().alias("n_members")]))
-    return lf.join(mm.lazy(), on=on, how="inner").select(["meta_id", SAMPLE_ID]), ["meta_id"], rep
+    return lf.join(mm.lazy(), on=on, how="inner").select(["motif_id", SAMPLE_ID]), ["motif_id"], rep
 
 
 def select_candidates(cohort: pl.LazyFrame | pl.DataFrame, *, key: tuple[str, ...] = DEFAULT_KEY,
@@ -188,7 +188,7 @@ def select_candidates(cohort: pl.LazyFrame | pl.DataFrame, *, key: tuple[str, ..
 
     ``min_incidence_frac`` (e.g. ``0.05`` = 5% of subjects) is resolved against the cohort's
     distinct ``sample_id`` count and combined with ``min_incidence`` by ``max``. Returns the
-    feature key columns (or ``meta_id`` + representative key for ``match="1mm"``) plus
+    feature key columns (or ``motif_id`` + representative key for ``match="1mm"``) plus
     ``incidence``, sorted by descending incidence.
     """
     feat_lf, idcols, rep = _feature_frame(cohort, key, match, productive_only=productive_only,
@@ -200,7 +200,7 @@ def select_candidates(cohort: pl.LazyFrame | pl.DataFrame, *, key: tuple[str, ..
     inc = (feat_lf.group_by(idcols).agg(pl.col(SAMPLE_ID).n_unique().alias("incidence"))
            .filter(pl.col("incidence") >= thr).collect(engine="streaming"))
     if rep is not None:
-        inc = inc.join(rep, on="meta_id", how="left")
+        inc = inc.join(rep, on="motif_id", how="left")
     # Tie-break on the feature key. `incidence` is a small integer, so a `max_features` cut almost
     # always lands *inside* a tie band; sorting on it alone (polars sort is multithreaded and
     # `maintain_order=False`) would pick a different subset on every call, making cooccurrence()
@@ -323,8 +323,8 @@ def association(
               Non-``junction_aa`` key columns still have to match exactly, so
               ``key=("junction_aa", "v_call")`` pins the germline half while the CDR3 varies. This
               is the discovery mode.
-            * ``"1mm"`` — metaclonotypes: candidates within ``scope`` are **merged** and the group
-              is tested (``meta_id`` replaces the key). A downstream step, not discovery — merging
+            * ``"1mm"`` — paratope motifs: candidates within ``scope`` are **merged** and the group
+              is tested (``motif_id`` replaces the key). A downstream step, not discovery — merging
               dilutes a strong member into its neighbourhood.
         min_incidence: Minimum subjects a feature must appear in.
         min_incidence_frac: Alternative/added fraction-of-subjects threshold (e.g. ``0.05``).
@@ -337,7 +337,7 @@ def association(
             ignored — they are already baked into ``features``.
 
     Returns:
-        Long frame: feature key (or ``meta_id`` + representative key + ``n_members``), optional
+        Long frame: feature key (or ``motif_id`` + representative key + ``n_members``), optional
         ``level``, then ``incidence, n_pos_present, n_neg_present, n_pos, n_neg, odds_ratio,
         log2_or, direction, test`` and the per-test statistics ``p_value, q_value`` (Fisher/χ²/
         permutation), ``logor, logor_ci_lo, logor_ci_hi, p_or_gt1`` (Bayesian log-odds), or
@@ -435,7 +435,7 @@ def _run_unstratified(per, idcols, rep, tests, alternative, n_perm, seed, joined
                             0, 0, tests, alternative, n_perm, seed, None, None)]
     res = pl.concat(frames)
     if rep is not None:
-        res = res.join(rep, on="meta_id", how="left")
+        res = res.join(rep, on="motif_id", how="left")
     return res
 
 
@@ -483,7 +483,7 @@ def _run_cmh(per, tot, idcols, rep, thr):
         frames.append(base)
     res = pl.concat(frames) if frames else per.head(0)
     if rep is not None:
-        res = res.join(rep, on="meta_id", how="left")
+        res = res.join(rep, on="motif_id", how="left")
     return res
 
 

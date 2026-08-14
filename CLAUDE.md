@@ -154,7 +154,7 @@ format-conversion fixtures live there — pull them over when a phase needs them
   codons pins a codon the optimum would have trimmed), and bounding the codon DP by 1.0 in
   branch-and-bound prunes nothing — the insertion chain costs ~0.4/nt, so the cutoff sits six orders
   of magnitude too high.
-- **Phase 16 (`feature/motif-graph`) — metaclonotypes + motif logos.** `vdjtools.motif`: discovery
+- **Phase 16 (`feature/motif-graph`) — paratope motifs + motif logos.** `vdjtools.motif`: discovery
   (TCRnet prefilter -> V/J-partitioned graph -> communities, named presets), PWM statistics, VDJdb
   interop, logo panel + gallery, `vdjtools motif` CLI, `docs/motif.rst`, two marimo apps. Facts not
   to re-derive:
@@ -175,11 +175,27 @@ format-conversion fixtures live there — pull them over when a phase needs them
     `poisson.sf(k-1,0)==0`, i.e. every such clonotype maximally significant. Default `grouping` is
     now `"vj"`; `grouping="none"` reproduces old numbers.
   - **A within-donor differential (`parent`) background is depth-sensitive.** Influenza day 5 raw:
-    43 metaclonotypes vs 7 in a replicate control; depth-matched: 10 vs 11 — no excess. Always
+    43 paratope motifs vs 7 in a replicate control; depth-matched: 10 vs 11 — no excess. Always
     depth-match, always run a replicate negative control. TBE donor IZ survives both (day15 2,
     day60 4, control 0, with the control the *deeper* library). VDJdb epitope purity 0.919 vs 0.334
     shuffled; the AS/B27 TRBV9/TRBJ2-3 motif is recovered de novo (19 members).
-  - Handoff for porting to mirpy: `METACLONOTYPE-LOGOS.md`.
+  - **The enrichment null is a control repertoire, never database composition** (`motif/enrich.py`,
+    `vdjtools motif annotate`). `vdjdb-web` rejected the composition null deliberately: reachability
+    and record count differ (`YLEPGPVTA`, 11 records, is reached by far more of a random repertoire
+    than `EPLPQGQLTAY` with 39). Beta-Binomial upper tail, `alpha = control_hit + 0.5`,
+    `beta = max(0, control_matched - control_hit) + 0.5`, both sides conditioned on having matched.
+    Yellow-fever day-15 motifs: LLWNGPMAV **q = 8.0e-5** (log2 OR +2.98) against all VDJdb records,
+    **q = 7.3e-11** (log2 OR +6.53) against VDJdb restricted to its own motif clusters — filtering
+    the database to motifs sharpens it. Family-collapsed (`unit="family_id"`) it is q = 0.030.
+    TBE day-0 baseline is null (median log2 OR +0.003 / -0.42, 0/10 donors), which is the point.
+  - **`vdjmatch.db.load(species="human")` returns ZERO rows** — it wants `"HomoSapiens"` — and every
+    count downstream is then a well-formed zero that reads as a clean null. `annotate` raises now.
+  - A raw HLA *agreement rate* is not a result: VDJdb's composition (HLA-A\*02-dominated) sets it.
+    Read it against the control (`hla_enrichment`); the old permutation-null framing is superseded.
+  - "metaclonotype" is **"paratope motif"** repo-wide since 3.8.0, `meta_id` -> `motif_id`,
+    `biomarker.metaclonotypes` -> `paratope_motifs`, `--meta-id` -> `--motif-id`. No aliases.
+  - Handoff for porting to mirpy: `PARATOPE-MOTIF-LOGOS.md` (now also covers `plot_graph` /
+    `plot_motif_tree` / `enrich`).
 - No emoji anywhere in the repo (v3.6.0); the old `⛔`/`⚠` markers are `WARNING:` / `NOTE:`.
 - `ruff check .` is green as of v3.6.1, with `[tool.ruff.lint]` ignoring only `E702`/`E741`/`E731`
   (house style). Keep it green so a real finding is not buried in style hits. `ruff format` is NOT

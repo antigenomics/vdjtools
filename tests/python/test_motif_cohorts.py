@@ -1,4 +1,4 @@
-"""Real-cohort validation of metaclonotype discovery.
+"""Real-cohort validation of paratope motif discovery.
 
 Heavy: these read multi-hundred-megabyte cohorts and run discovery over 0.4-4.6M clonotypes. They
 are gated on ``RUN_COHORT=1`` (the repo's ``RUN_BENCHMARK`` pattern) except the VDJdb epitope check,
@@ -39,7 +39,7 @@ def _need(p: Path):
 
 
 def _n_meta(target, control, *, preset="indel", min_size=3):
-    """Discover in ``target`` against ``control``; return (all, size>=5) metaclonotype counts."""
+    """Discover in ``target`` against ``control``; return (all, size>=5) paratope motif counts."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         gc = build_grouped_control(control, grouping="vj")
@@ -51,14 +51,14 @@ def _n_meta(target, control, *, preset="indel", min_size=3):
 
 
 @pytest.mark.slow
-def test_metaclonotypes_are_epitope_pure_on_vdjdb():
+def test_paratope_motifs_are_epitope_pure_on_vdjdb():
     """Discovery run blind over ALL of VDJdb's human TRB records recovers epitope structure.
 
     Nothing tells `discover` about epitopes: it sees one pooled repertoire of 110k clonotypes over
-    304 epitopes and clusters it against a healthy control. If the metaclonotypes it returns are
+    304 epitopes and clusters it against a healthy control. If the paratope motifs it returns are
     epitope-pure, the clustering is finding real specificity groups rather than sequence artefacts.
 
-    Measured 2026-08-14 (VDJdb 2026-06-11-ZENODO): 7,101 members in 458 metaclonotypes over 123
+    Measured 2026-08-14 (VDJdb 2026-06-11-ZENODO): 7,101 members in 458 paratope motifs over 123
     epitopes, purity 0.9187, normalized_purity 0.8849, homogeneity 0.8920, against a size-matched
     label shuffle at 0.3343 +/- 0.0024 -- a delta of +0.584, above the shuffle maximum in 100/100.
     """
@@ -95,7 +95,7 @@ def test_metaclonotypes_are_epitope_pure_on_vdjdb():
     assert lab.height > 3_000, f"only {lab.height} clustered members"
 
     truth = np.array(lab["epitope"].to_list())
-    pred = np.array(lab["meta_id"].to_list())
+    pred = np.array(lab["motif_id"].to_list())
     ev = cluster_eval(truth, pred)                      # NOTE: (true, pred), not (pred, true)
     assert ev["purity"] >= 0.85, ev                      # measured 0.9187
     assert ev["normalized_purity"] >= 0.55, ev           # measured 0.8849
@@ -112,13 +112,13 @@ def test_metaclonotypes_are_epitope_pure_on_vdjdb():
 
 @cohort
 def test_tbev_response_exceeds_its_replicate_negative_control():
-    """Donor IZ, TBE vaccination: post-vaccination timepoints yield metaclonotypes, replicates none.
+    """Donor IZ, TBE vaccination: post-vaccination timepoints yield paratope motifs, replicates none.
 
     The background is the donor's OWN day-0 repertoire, so this is the differential contrast --
     "what is convergent at day 15 that was not already convergent at day 0". The negative control is
     the second day-0 library of the same donor, which must yield nothing.
 
-    Measured 2026-08-14, bulk F1 libraries: day7 0, day15 2, day60 4 metaclonotypes, and the day-0
+    Measured 2026-08-14, bulk F1 libraries: day7 0, day15 2, day60 4 paratope motifs, and the day-0
     F2 replicate 0. The direction cannot be a depth artefact: the negative control has MORE reads
     (910,571) than either positive (day15 622,120; day60 691,094), so if depth were driving this it
     would drive the control hardest.
@@ -136,7 +136,7 @@ def test_tbev_response_exceeds_its_replicate_negative_control():
 
     n_neg, _, _ = _n_meta(neg, d0)
     n_pos, big_pos, _ = _n_meta(d15, d0)
-    assert n_neg == 0, f"the day-0 replicate yielded {n_neg} metaclonotypes; expected 0"
+    assert n_neg == 0, f"the day-0 replicate yielded {n_neg} paratope motifs; expected 0"
     assert n_pos >= 1, f"day 15 yielded {n_pos}; measured 2"
     assert big_pos >= 1, f"day 15 yielded {big_pos} of size >= 5; measured 2"
 
@@ -150,7 +150,7 @@ def test_a_differential_contrast_must_be_depth_matched():
 
     This is a *negative* result kept as a regression test, because it is the failure mode of the
     whole differential design. Raw, day 5 (887,146 clonotypes) against day 0 (464,357) gives 43
-    metaclonotypes while the day-0 F1-vs-F2 replicate control gives 7 -- which reads as a strong
+    paratope motifs while the day-0 F1-vs-F2 replicate control gives 7 -- which reads as a strong
     response. Downsample every arm to the day-0 read count and it evaporates: day5 10, day12 1,
     and the negative control 11. There is no excess over the control in this donor.
 
@@ -195,7 +195,7 @@ def test_ankspond_b27_matched_contrast_recovers_the_published_motif():
 
     Measured 2026-08-14: all 10 published motif members are present across 16 of the 26 AS/B27+
     donors (``CASSVGLYSTDTQYF`` in 12 donors, 4,526 reads) against ONE row in one of the 12 HD/B27+
-    donors. Discovery over the pooled 4.2M unique AS/B27+ clonotypes returns 304 metaclonotypes, and
+    donors. Discovery over the pooled 4.2M unique AS/B27+ clonotypes returns 304 paratope motifs, and
     the one containing ``CASSVGLYSTDTQYF`` is TRBV9/TRBJ2-3 with 19 members.
     """
     _need(ANKS)
@@ -237,7 +237,7 @@ def test_ankspond_b27_matched_contrast_recovers_the_published_motif():
                         locus="TRB", min_size=3)
     hit = m.filter(pl.col("junction_aa") == TARGET)
     assert hit.height == 1, f"{TARGET} was not recovered de novo"
-    fam = m.filter(pl.col("meta_id") == hit["meta_id"][0])
+    fam = m.filter(pl.col("motif_id") == hit["motif_id"][0])
     assert fam.height >= 10, f"the family has {fam.height} members; measured 19"
     assert fam["v_call"].mode()[0] == "TRBV9"
     assert fam["j_call"].mode()[0] == "TRBJ2-3"

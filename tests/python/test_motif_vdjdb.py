@@ -73,7 +73,7 @@ def test_foreground_counts_reproduce_the_shipped_file_exactly(pwms, members):
     frame = motif_frame(m, weight="uniform")
     assert frame["frame_width"].unique().to_list() == [13]
 
-    got = (frame.group_by("meta_id").len().row(0, named=True))
+    got = (frame.group_by("motif_id").len().row(0, named=True))
     assert got["len"] == 1054
 
     # Count per (position, symbol) directly off the embedded strings.
@@ -148,7 +148,7 @@ def test_the_I_Inorm_round_trip_is_lossless(pwms, members):
         for a in AA:
             rows.append((0, r["pos"], a, f.get(a, 0.0) / tot_f, q.get(a, 0.0)))
     fake = pl.DataFrame(rows, orient="row",
-                        schema=["meta_id", "position", "symbol", "freq_res", "bg_freq_res"])
+                        schema=["motif_id", "position", "symbol", "freq_res", "bg_freq_res"])
     out = to_vdjdb_pwm(fake.with_columns(pl.col("position").cast(pl.Int32)))
 
     j = (out.join(ref.select(pl.col("pos").cast(pl.Int32).alias("position"),

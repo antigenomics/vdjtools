@@ -149,7 +149,7 @@ def _(mo):
                                label="subjects (balanced CMV+/−; overlap/Fisher scale with this)")
     min_incidence = mo.ui.slider(2, 8, value=2, step=1, label="min incidence (public floor)")
     fdr = mo.ui.dropdown(["0.01", "0.05", "0.1"], value="0.05", label="FDR")
-    with_1mm = mo.ui.switch(label="also run the 1-mismatch metaclonotype CMV screen")
+    with_1mm = mo.ui.switch(label="also run the 1-mismatch paratope motif CMV screen")
     mo.vstack([mo.hstack([max_samples, min_incidence], justify="start", gap=1.5),
                mo.hstack([fdr, with_1mm], justify="start", gap=1.5)])
     return fdr, max_samples, min_incidence, with_1mm
@@ -267,10 +267,10 @@ def _(fdr, hla, mo, volcano):
 
 @app.cell
 def _(S, cmv_ph, fdr, fisher_association, lf, min_incidence, mo, pl, time, with_1mm):
-    # Optional 1-mismatch metaclonotype CMV screen over public keys (incidence≥min).
+    # Optional 1-mismatch paratope motif CMV screen over public keys (incidence≥min).
     if not with_1mm.value:
         cmv1 = None
-        _out = mo.md("_Toggle the 1-mismatch switch above to also run the metaclonotype screen._")
+        _out = mo.md("_Toggle the 1-mismatch switch above to also run the paratope motif screen._")
     else:
         _t0 = time.perf_counter()
         _pub = (lf.group_by([S.JUNCTION_AA, S.V_CALL, S.J_CALL]).agg(pl.len().alias("_n"))
@@ -281,7 +281,7 @@ def _(S, cmv_ph, fdr, fisher_association, lf, min_incidence, mo, pl, time, with_
             cmv_ph, pheno_col="cmv_pos", alternative="greater",
             min_incidence=min_incidence.value, match="1mm")
         _n = cmv1.filter(pl.col("q_value") < float(fdr.value)).height
-        _out = mo.md(f"**1-mismatch metaclonotype screen:** {cmv1.height} metaclonotypes, "
+        _out = mo.md(f"**1-mismatch paratope motif screen:** {cmv1.height} paratope motifs, "
                      f"{_n} significant (q<{fdr.value}) in {time.perf_counter()-_t0:.1f}s.")
     _out
     return

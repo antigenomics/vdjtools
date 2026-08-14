@@ -156,13 +156,13 @@ def test_the_ankylosing_spondylitis_motif_is_recovered_with_every_named_member(c
                                 min_donors=2, min_size=3, extend_rounds=2)
 
     tgt = m.filter(pl.col("junction_aa") == "CASSVGLYSTDTQYF")
-    assert tgt.height, "the canonical clonotype is not in any metaclonotype"
-    fam = m.filter(pl.col("meta_id") == tgt["meta_id"][0])
+    assert tgt.height, "the canonical clonotype is not in any paratope motif"
+    fam = m.filter(pl.col("motif_id") == tgt["motif_id"][0])
     present = set(fam["junction_aa"].to_list())
 
     missing = [x for x in AS_MOTIF if x not in present]
     assert not missing, f"the family is missing published members: {missing}"
-    row = s.filter(pl.col("meta_id") == tgt["meta_id"][0]).row(0, named=True)
+    row = s.filter(pl.col("motif_id") == tgt["motif_id"][0]).row(0, named=True)
     assert row["n_donors"] >= 15, f"only {row['n_donors']} donors; measured 23"
     assert row["v_call"] == "TRBV9" and row["j_call"] == "TRBJ2-3"
 
@@ -188,7 +188,7 @@ def test_the_ankylosing_spondylitis_motif_is_recovered_with_every_named_member(c
 
 
 @cohort
-def test_yellow_fever_metaclonotypes_contain_tetramer_confirmed_llw_tcrs(control):
+def test_yellow_fever_paratope_motifs_contain_tetramer_confirmed_llw_tcrs(control):
     """Day-15 discovery recovers the LLWNGPMAV public response, verified against tetramer data.
 
     The reference is VDJdb's 2,138 unique TRB CDR3aa for LLWNGPMAV (HLA-A*02:01, NS4b), 100%
@@ -196,7 +196,7 @@ def test_yellow_fever_metaclonotypes_contain_tetramer_confirmed_llw_tcrs(control
     donor-disjoint from this cohort.
 
     Measured 2026-08-14 over day-15 libraries of donors P1, P2, Q1, S1: 76 families, median size 5;
-    **10 reference TCRs recovered across 2 families**, the larger being ``meta_id`` 599 --
+    **10 reference TCRs recovered across 2 families**, the larger being ``motif_id`` 599 --
     TRBV15/TRBJ2-7, length 13, 17 members of which **8 are tetramer-confirmed**, best q = 5.6e-11.
     TRBV15/TRBJ2-7 is the second-commonest V/J pairing for this epitope in VDJdb (95 records), so
     the family is the known public response and not an artefact.
@@ -204,8 +204,8 @@ def test_yellow_fever_metaclonotypes_contain_tetramer_confirmed_llw_tcrs(control
     import vdjmatch.db as db
     from huggingface_hub import hf_hub_download
 
-    llw = (db.load(asset="slim")
-           .filter((pl.col("epitope") == "LLWNGPMAV") & (pl.col("gene") == "TRB"))
+    slim = db.load(asset="slim")
+    llw = (slim.filter((pl.col("epitope") == "LLWNGPMAV") & (pl.col("gene") == "TRB"))
            ["cdr3"].drop_nulls().unique())
     assert llw.len() > 1_500, f"only {llw.len()} LLWNGPMAV records; is the release stale?"
 
@@ -230,11 +230,39 @@ def test_yellow_fever_metaclonotypes_contain_tetramer_confirmed_llw_tcrs(control
     assert hit["junction_aa"].n_unique() >= 5, (
         f"only {hit['junction_aa'].n_unique()} tetramer-confirmed LLWNGPMAV TCRs recovered; "
         "measured 10")
-    best = (hit.group_by("meta_id").agg(pl.col("junction_aa").n_unique().alias("n"))
+    best = (hit.group_by("motif_id").agg(pl.col("junction_aa").n_unique().alias("n"))
             .sort("n", descending=True).row(0, named=True))
     assert best["n"] >= 4, f"the best family carries {best['n']} reference TCRs; measured 8"
-    top = s.filter(pl.col("meta_id") == best["meta_id"]).row(0, named=True)
+    top = s.filter(pl.col("motif_id") == best["motif_id"]).row(0, named=True)
     assert top["v_call"] == "TRBV15" and top["j_call"] == "TRBJ2-7", (top["v_call"], top["j_call"])
+
+    # ---- and the enrichment test has to say so, against a control repertoire annotated the same
+    # way. Listing hits proves nothing: public high-Pgen junctions match VDJdb in every repertoire.
+    # Measured 2026-08-14 -- all records, per clonotype: 10/38 matched sample clonotypes are
+    # LLWNGPMAV against 479/10,743 in the control, log2 OR +2.98, q = 8.0e-5, rank 1 of 12 tested
+    # and the only significant one. Restricting VDJdb to its OWN motif clusters sharpens it to
+    # 10/11 vs 192/2,740, log2 OR +6.53, q = 7.3e-11, with 2 epitopes left to test.
+    from vdjtools.motif import annotate, epitope_enrichment
+
+    ctl = load_control(species="human", locus="TRB")
+    # Filter the frame already loaded; a second db.load() is a second network round trip and the
+    # only thing in this test that has ever failed for a reason unrelated to the algorithm.
+    full = slim.filter((pl.col("species") == "HomoSapiens") & (pl.col("gene") == "TRB"))
+    e = epitope_enrichment(annotate(m, full, scope="0,0,0,0"),
+                           annotate(ctl, full, scope="0,0,0,0"), db=full)
+    assert e["epitope"][0] == "LLWNGPMAV", f"top epitope is {e['epitope'][0]}, expected LLWNGPMAV"
+    llw = e.row(0, named=True)
+    assert llw["q_value"] < 1e-3, f"LLWNGPMAV q = {llw['q_value']:.2g}; measured 8.0e-5"
+    assert llw["log_odds_lo"] > 0, "the enrichment interval must exclude 1"
+
+    dbm = (load_cluster_members()
+           .filter((pl.col("species") == "HomoSapiens") & (pl.col("gene") == "TRB")))
+    em = epitope_enrichment(annotate(m, dbm, scope="0,0,0,0"),
+                            annotate(ctl, dbm, scope="0,0,0,0"), db=dbm)
+    mrow = em.filter(pl.col("epitope") == "LLWNGPMAV").row(0, named=True)
+    assert mrow["log_odds"] > llw["log_odds"], (
+        "restricting VDJdb to its own motif clusters must sharpen the signal, not blunt it: "
+        f"{mrow['log_odds']:.2f} vs {llw['log_odds']:.2f} bits; measured 6.53 vs 2.98")
 
 
 # --------------------------------------------------------------------------- EBV / influenza
@@ -249,14 +277,16 @@ def test_ebv_and_influenza_specificities_are_found_under_donor_hla(control):
     AVFDRKSDAK/A*11, RAKFKQLL/B*08, FLRGRAYGL/B*08) and influenza A (GILGFVFTL/A*02,
     LPRRSGAAGA/B*07), each seen in donors carrying the allele.
 
-    WARNING, measured and recorded rather than assumed: the **rate** of HLA agreement is NOT above
-    chance. Observed carrier rate 16% against a donor->HLA permutation null of 18% +/- 2%
-    (exceeded in 55/300 permutations), and it does not improve at vdjdb_score >= 1 or >= 2. Exact
-    CDR3 matches to VDJdb are dominated by public, high-Pgen sequences that occur in everyone --
-    GILGFVFTL hits appear in all 10 donors including the 8 who are not A*02. So a VDJdb hit is
-    evidence the sequence is public, not that this donor is responding to that epitope. This test
-    therefore asserts the specificities are FOUND, and pins the null result so nobody later reads
-    the annotation as restriction evidence.
+    WARNING, measured and recorded rather than assumed: at **day 0 there is nothing to find**, and
+    the enrichment test correctly says so. Per donor, `hla_enrichment` of that donor's motif members
+    against the control repertoire annotated identically gives a median log2 odds ratio of -0.42
+    over VDJdb's motif clusters (+0.003 over whole repertoires at exact-CDR3 matching), 0 of 10
+    donors significant. Exact CDR3 matches to VDJdb are dominated by public, high-Pgen sequences
+    that occur in everyone -- GILGFVFTL hits appear in all 10 donors including the 8 who are not
+    A*02 -- so a VDJdb hit is evidence the sequence is public, not that this donor is responding.
+    This test therefore asserts the specificities are FOUND and pins the baseline null; the positive
+    control for the same machinery is the yellow-fever day-15 test above, where LLWNGPMAV reaches
+    q = 7.3e-11 against the same control.
     """
     if not TBEV.exists():
         pytest.skip(f"{TBEV} not available")

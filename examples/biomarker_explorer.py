@@ -27,7 +27,7 @@ def _(mo):
         - **test** — Fisher exact, χ², a Bayesian **Beta-Binomial Bayes factor**, a Bayesian
           **log-odds** posterior, or a label **permutation** null;
         - **scope** — is a clonotype its CDR3 alone, **+V**, or **+V+J** (Emerson), matched
-          **exactly** or within **1 mismatch** (metaclonotypes)?
+          **exactly** or within **1 mismatch** (paratope motifs)?
         - **co-occurrence** — which public TCRβ *pairs* recur together across subjects
           (De Witt / Howie co-specificity — subjects are the "wells").
 
@@ -191,7 +191,7 @@ def _(mo):
         {"Fisher exact": "fisher", "Chi²": "chi2", "Bayesian BF": "bayes_bf",
          "Bayesian log-odds": "bayes_logodds", "Permutation": "permutation"},
         value="Fisher exact", label="Test")
-    match = mo.ui.dropdown({"exact CDR3": "exact", "1 mismatch (metaclonotype)": "1mm"},
+    match = mo.ui.dropdown({"exact CDR3": "exact", "1 mismatch (paratope motif)": "1mm"},
                            value="exact CDR3", label="CDR3 matching")
     key = mo.ui.dropdown({"CDR3 + V + J (Emerson)": "vj", "CDR3 + V": "v", "CDR3 only": "cdr3"},
                          value="CDR3 + V + J (Emerson)", label="Clonotype key")

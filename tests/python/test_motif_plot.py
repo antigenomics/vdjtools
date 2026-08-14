@@ -14,8 +14,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from vdjtools.motif.plot import (  # noqa: E402
-    COLORS, SOURCE_COLORS, _sel_limit, plot_logo, plot_motif_gallery, plot_motif_panel,
+    COLORS, SOURCE_COLORS, _sel_limit, graph_layout, motif_distance, plot_graph, plot_logo,
+    plot_motif_gallery, plot_motif_panel, plot_motif_tree,
 )
+from vdjtools.motif.cluster import communities  # noqa: E402
+from vdjtools.motif.graph import edges  # noqa: E402
 from vdjtools.motif.pwm import AA, LOG2_20, motif_frame, motif_logo, motif_pwm, motif_scores  # noqa: E402
 
 
@@ -29,7 +32,7 @@ def rep():
 
 def _logo(rep, letters="LIVMFYWKRD", reps=4, meta=0):
     seqs = ["CASS" + p + "GQAYEQYF" for p in letters] * reps
-    members = pl.DataFrame({"meta_id": [meta] * len(seqs), "junction_aa": seqs,
+    members = pl.DataFrame({"motif_id": [meta] * len(seqs), "junction_aa": seqs,
                             "v_call": ["TRBV19"] * len(seqs),
                             "j_call": ["TRBJ2-7"] * len(seqs)})
     return motif_logo(motif_pwm(motif_frame(members), background=rep))
@@ -91,7 +94,7 @@ def test_the_gallery_shares_one_selection_limit_across_every_card(rep):
 def test_the_shared_limit_does_not_cancel_a_two_sided_column():
     """Up- and down-stacks are summed separately; the signed sum would cancel +2/-2 to zero."""
     logo = pl.DataFrame({
-        "meta_id": [0] * 4, "position": [0, 0, 0, 0], "symbol": ["A", "C", "D", "-"],
+        "motif_id": [0] * 4, "position": [0, 0, 0, 0], "symbol": ["A", "C", "D", "-"],
         "h_sel": [2.0, -2.0, 0.0, 0.0], "frame_width": [1] * 4,
     })
     assert _sel_limit(logo) >= 2.0
@@ -115,10 +118,102 @@ def test_the_palette_is_colour_blind_safe_and_complete():
 
 def test_a_null_information_column_does_not_crash_the_renderer(rep):
     """`ic` is null below the n_eff gate; the panel must draw an empty IC axis, not raise."""
-    members = pl.DataFrame({"meta_id": [0], "junction_aa": ["CASSLGQAYEQYF"],
+    members = pl.DataFrame({"motif_id": [0], "junction_aa": ["CASSLGQAYEQYF"],
                             "v_call": ["TRBV19"], "j_call": ["TRBJ2-7"]})
     logo = motif_logo(motif_pwm(motif_frame(members), background=rep))
     assert logo["ic"].null_count() == logo.height
     fig = plot_motif_panel(logo)
     assert fig.get_axes()[0].get_ylim() == (0.0, LOG2_20)
     plt.close(fig)
+
+
+# --------------------------------------------------------- the graph and the tree of motifs
+
+@pytest.fixture(scope="module")
+def families():
+    """Three single-substitution stars, two of them differing only in junction length."""
+    seqs, vs, js = [], [], []
+    for core, v, j in (("CASSVGLYSTDTQYF", "TRBV9", "TRBJ2-3"),
+                       ("CASSVGLYSTDTQF", "TRBV9", "TRBJ2-3"),
+                       ("CASSIRSSYEQYF", "TRBV19", "TRBJ2-7")):
+        for p in range(4, 9):
+            for a in "AGLVFY":
+                seqs.append(core[:p] + a + core[p + 1:]); vs.append(v); js.append(j)
+    nodes = pl.DataFrame({"junction_aa": seqs, "v_call": vs, "j_call": js}).unique()
+    e = edges(nodes, scope="1,1,1,1")
+    labels = communities(e, nodes.height, method="components")
+    return nodes, e, labels
+
+
+def test_the_layout_packs_components_instead_of_scattering_them(families):
+    """One global relaxation blows disconnected components apart; each must be laid out alone."""
+    nodes, e, labels = families
+    pos = graph_layout(e, nodes.height, seed=0)
+    assert pos.shape == (nodes.height, 2)
+    spread = [np.ptp(pos[labels == c], axis=0).max() for c in np.unique(labels)]
+    extent = np.ptp(pos, axis=0).max()
+    assert max(spread) < extent, "a component fills the whole canvas; packing did not happen"
+    assert np.allclose(pos, graph_layout(e, nodes.height, seed=0)), "layout must be deterministic"
+
+
+def test_the_layout_refuses_a_graph_too_large_to_read(families):
+    nodes, e, _ = families
+    with pytest.raises(ValueError, match="max_nodes"):
+        graph_layout(e, nodes.height, max_nodes=3)
+
+
+def test_every_community_above_the_threshold_gets_an_outline(families):
+    nodes, e, labels = families
+    fig, pos = plot_graph(e, labels, min_outline=3)
+    big = sum(1 for c in np.unique(labels) if c >= 0 and (labels == c).sum() >= 3)
+    blobs = [p for p in fig.axes[0].patches if p.get_path().vertices.shape[0] > 10]
+    assert len(blobs) == big, f"{len(blobs)} outlines for {big} communities"
+    plt.close(fig)
+
+
+def test_the_same_positions_can_be_reused_for_a_second_colouring(families):
+    nodes, e, labels = families
+    fig, pos = plot_graph(e, labels)
+    fig2, pos2 = plot_graph(e, labels, pos=pos)
+    assert pos2 is pos
+    plt.close("all")
+
+
+def test_motif_distance_charges_for_a_length_difference_and_a_v_switch(rep):
+    """For many epitopes the junction length *is* the motif; the tree must not hide that."""
+    sc = pl.DataFrame({"motif_id": [0, 1, 2],
+                       "consensus": ["CASSVGLYSTDTQYF", "CASSVGLYSTDTQF", "CASSVGLYSTDTQYF"],
+                       "width": [15, 14, 15], "d_js_mean": [0.5, 0.4, 0.3]})
+    summ = pl.DataFrame({"motif_id": [0, 1, 2], "v_call": ["TRBV9", "TRBV9", "TRBV19"],
+                         "j_call": ["TRBJ2-3"] * 3})
+    d = motif_distance(sc, summ)
+    assert d[0, 1] == 1.0, "one deletion between the two lengths"
+    assert d[0, 2] == 2.0, "identical consensus, different V -- the v_penalty and nothing else"
+    assert np.allclose(d, d.T) and np.allclose(np.diag(d), 0)
+
+
+def test_the_tree_puts_every_logo_on_its_leaf_and_on_one_axis(families, rep):
+    nodes, e, labels = families
+    mem = nodes.with_columns(pl.Series("motif_id", labels.astype("int64")))
+    big = mem.group_by("motif_id").agg(pl.len()).filter(pl.col("len") >= 4)["motif_id"]
+    mem = mem.filter(pl.col("motif_id").is_in(big.implode()))
+    bg = pl.DataFrame({"junction_aa": rep["junction_aa"], "v_call": ["TRBV9"] * rep.height,
+                       "j_call": ["TRBJ2-3"] * rep.height})
+    logo = motif_logo(motif_pwm(motif_frame(mem), background=bg))
+    sc = motif_scores(logo)
+    summ = mem.group_by("motif_id").agg(pl.col("v_call").first(), pl.col("j_call").first())
+    fig, order = plot_motif_tree(logo, sc, summary=summ, labels="v_len")
+    assert sorted(order) == sorted(sc["motif_id"].to_list())
+    rows = fig.axes[1:]
+    assert len(rows) == len(order)
+    assert len({a.get_ylim() for a in rows}) == 1, "the leaves must share one selection axis"
+    # Leaves are drawn top-to-bottom in `order`, so their y positions must decrease.
+    ys = [a.get_position().y0 for a in rows]
+    assert ys == sorted(ys, reverse=True), "a logo is not on the line of its own leaf"
+    plt.close(fig)
+
+
+def test_the_tree_needs_something_to_compare(rep):
+    logo = _logo(rep)
+    with pytest.raises(ValueError, match="at least two"):
+        plot_motif_tree(logo, motif_scores(logo))

@@ -218,8 +218,8 @@ Tests **frequency change across timepoints** within a subject (vs `biomarker`'s 
 - **`test_pair(a, b, *, neff="auto", key=, min_total=, alpha=)`** — per-clonotype paired test:
   two-step-sampling `N_eff` (Ayestaran 2024) + two-tailed Fisher; classes emergent/expanded/
   persistent/contracted/vanishing. Also `estimate_neff`.
-- **`test_metaclonotypes(a, b, *, scope="1,0,0,1"|"1,1,1,1", match_v=, match_j=)`** — the same test on
-  1-Hamming / 1-Levenshtein CDR3 groups (power for convergent expansions; delegates to `metaclonotypes`).
+- **`test_paratope_motifs(a, b, *, scope="1,0,0,1"|"1,1,1,1", match_v=, match_j=)`** — the same test on
+  1-Hamming / 1-Levenshtein CDR3 groups (power for convergent expansions; delegates to `paratope_motifs`).
 - **Recapture model** (VDJtrack; Pavlova, Zvyagin & Shugay 2024) `vdjtools.dynamics.capture`:
   `capture_rates` (size buckets singleton/doubleton/tripleton/large × recapture fraction + Beta CI),
   `capture_test` (log-linear `log(recapture) ~ size + group + log(div_ratio)`), `capture_paired_test`,
@@ -250,7 +250,7 @@ Incidence contingency testing across a cohort (Emerson 2017 / Howie 2015 / De Wi
     candidates=, scope=) -> FeatureFrame` builds it once, reuse via `association(..., features=)`
     across many designs against the same cohort (e.g. one call per HLA gene) instead of paying the
     collect+search cost per call.
-  - `1mm` — **CLUSTERING** via `metaclonotypes`: MERGES candidates, tests the group. Different operation;
+  - `1mm` — **CLUSTERING** via `paratope_motifs`: MERGES candidates, tests the group. Different operation;
     belongs *downstream* of a biomarker list (Hamming graph / classifier), not to discovery.
 - **Unit + null (the two things that go wrong):** the sampling unit is the **subject** — Emerson beat
   template-weighted abundance head-to-head; weighting a 2×2 by reads is pseudoreplication (Hurlbert 1984).
@@ -271,7 +271,7 @@ Incidence contingency testing across a cohort (Emerson 2017 / Howie 2015 / De Wi
   feature-vs-feature θ=n·n_AB/(n_A·n_B) + Fisher/χ² + FDR; α-β pairing (chain_a≠chain_b) or same-chain (chain_b=None).
 - `condition` builders: `binary`, `categorical`, `hla_alleles`, `zygosity`, `stratified` → design frame (`_pos`/`_level`/`_stratum`).
 - `select_candidates` (public features over incidence count/fraction), `stats` (vectorised 2×2 kernels),
-  `fisher_association` (Emerson Fisher shortcut, legacy schema), `metaclonotypes` (1mm grouping).
+  `fisher_association` (Emerson Fisher shortcut, legacy schema), `paratope_motifs` (1mm grouping).
 
 ### `vdjtools.sc` — single-cell (AIRR Cell / 10x)
 `read_10x`, `read_airr_cell`, `write_airr_cell`; `resolve_chains`, `pair_chains`,
@@ -301,7 +301,7 @@ co-occurrence), **`vaccination_tracking`** (YFV/flu/TBEV clonotype dynamics + re
 
 ### vdjtools.motif
 
-Metaclonotypes (convergent clonotype families) and the position weight matrices that describe them.
+Paratope motifs (convergent clonotype families) and the position weight matrices that describe them.
 Three stages, each usable alone: **discovery** (`graph`/`cluster`/`pipeline`/`presets`),
 **statistics** (`pwm`), **rendering** (`plot`). `vdjdb` reads/writes VDJdb's own motif dialect.
 
@@ -326,11 +326,35 @@ Three stages, each usable alone: **discovery** (`graph`/`cluster`/`pipeline`/`pr
   `background` is **required, no default**: `"control"` / `"model"` / `"parent"` or a frame.
 - **`motif_logo(pwm, *, alpha=20.0, fdr=0.05, ic_min_neff=5.0)`**, `motif_columns`, `motif_scores`,
   `germline_source(frame)`, `infer_boundaries(frame, model)`.
-- **`plot_logo(logo, ax, height_col=)`**, `plot_motif_panel(logo, *, meta=, source=)`,
-  `plot_motif_gallery(logo, scores, *, sort_by="d_js_mean", ncols=4, nrows=3, page=0)`. matplotlib
-  is a lazy import behind the `examples` extra.
+- **`plot_logo(logo, ax, height_col=, gap_shading=True)`**, `plot_motif_panel(logo, *, meta=,
+  source=)`, `plot_motif_gallery(logo, scores, *, sort_by="d_js_mean", ncols=4, nrows=3, page=0)`.
+  matplotlib is a lazy import behind the `examples` extra.
+- **`plot_graph(edges, labels, *, pos=None, names=, highlight=, min_outline=3, label_top=12,
+  legend=False)`** -> `(fig, pos)` -- the similarity graph with every community outlined (padded
+  convex hull, splined). Layout is `graph_layout`: Fruchterman-Reingold **per connected component**,
+  shelf-packed by size, because a motif graph is thousands of small components and a global
+  relaxation flattens every one of them. Reuse `pos` to redraw the same layout coloured another way.
+- **`plot_motif_tree(logo, scores, *, summary=, labels="v_len", extra_label=None,
+  height_col="h_sel", max_motifs=20)`** -> `(fig, motif_ids)` -- dendrogram with each motif's logo
+  on its own leaf, placed by the scipy leaf coordinate rather than a gridspec row so leaf and logo
+  line up exactly. `motif_distance` = consensus Levenshtein + a V/J penalty; a length difference
+  therefore **costs distance**, which is deliberate (for many epitopes the length IS the motif).
 - **`load_cluster_members`, `from_vdjdb_pwm`, `to_vdjdb_pwm`** -- VDJdb interop.
-- CLI: `vdjtools motif presets|discover|logo`.
+- **`annotate(query, db, *, scope="1,0,0,1", match_v=False, match_j=False, hla=None)`** -- match a
+  repertoire (or motif members) against VDJdb; `hla=` restricts the database first. `db` is
+  `vdjmatch.db.load(...)` or `load_cluster_members()` for **VDJdb restricted to its own motifs**.
+- **`epitope_enrichment(hits, control_hits, *, unit="junction_aa", by="epitope", db=None,
+  min_db_size=10, test="beta-binomial", pseudocount=0.5)`** -- the test that has to precede any
+  claim. Null = a **control repertoire annotated identically**, never database composition; both
+  sides conditioned on having matched, so depth cancels. `alpha = control_hit + 0.5`,
+  `beta = max(0, control_matched - control_hit) + 0.5`, `p = P(X >= n_hit)` under
+  `BetaBinomial(n_matched, alpha, beta)`; Haldane log2 OR with a Woolf interval; BH `q_value`.
+- **`collapse_families(hits, *, scope="1,0,0,1")`** -- adds `family_id`; apply to BOTH sides and
+  pass `unit="family_id"` for the conservative read. **`hla_enrichment(hits, control_hits, *, hla)`**
+  -- one 2x2 (Fisher) for "did this donor's hits land on epitopes it can present".
+  `parse_hla`/`hla_matches`/`hla_expr` implement two-field prefix matching, OR across mhc_a/mhc_b,
+  and non-HLA cells (`B2M`, `H-2Db`) never match.
+- CLI: `vdjtools motif presets|discover|logo|annotate`.
 
 Measured facts worth not re-deriving:
 - The background must be a **mixture over the members' own (V,J,L) strata**, not a lookup on the
@@ -343,13 +367,23 @@ Measured facts worth not re-deriving:
 - The frame column must be **swept**: a V-anchored motif lands in ONE column at the swept `c` and in
   five at the fixed "gap after residue 3-4" rule (100% vs 20% of members).
 - WARNING: a within-donor differential (`parent`) background is **depth-sensitive**. Raw, influenza
-  day 5 gives 43 metaclonotypes against 7 in a replicate control; depth-matched, 10 against 11.
+  day 5 gives 43 paratope motifs against 7 in a replicate control; depth-matched, 10 against 11.
   Always depth-match and always run a replicate negative control.
+- **Enrichment is measured against a control repertoire, not against database composition.**
+  `vdjdb-web` rejected the composition null deliberately: `YLEPGPVTA` has 11 records and is reached
+  by far more of a random repertoire than `EPLPQGQLTAY` with 39. Measured on yellow-fever day-15
+  paratope motifs, LLWNGPMAV against all VDJdb records is 10/38 vs 479/10,743 control, log2 OR
+  **+2.98**, q **8.0e-5**, rank 1 of 12 and the only hit; against VDJdb **restricted to its own
+  motif clusters** it is 10/11 vs 192/2,740, log2 OR **+6.53**, q **7.3e-11**. Filtering the
+  database to motifs sharpens the signal; it does not blunt it.
+- The same machinery is silent where it should be: over the 10 TBE-cohort donors' day-0 baseline the
+  HLA read-out has median log2 OR +0.003 (whole repertoires) / -0.42 (their motifs), 0/10 donors
+  significant. A raw HLA *agreement rate* is not a result -- it is set by VDJdb's composition.
 - WARNING: members are edit-connected **by construction**, so the per-letter binomial and the
   entropy correction are anti-conservative. `q_value` sets glyph emphasis, not inference; the
   inferential test is `tcrnet`/`alice`.
 
-Handoff for porting this to mirpy: `METACLONOTYPE-LOGOS.md` at the repo root.
+Handoff for porting this to mirpy: `PARATOPE-MOTIF-LOGOS.md` at the repo root.
 
 ## Conventions
 - **arda germline is the single source of germline truth** — resolve V/D/J germline + CDR3 anchors

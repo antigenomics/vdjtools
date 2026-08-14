@@ -276,8 +276,8 @@ def _(mo):
         pair-specific noise model; the recapture model then asks the survival question the raw
         counts cannot. Swap the **vaccine** and **donor** above to compare yellow fever, influenza
         and TBE responses. The per-clonotype test is `vdjtools.dynamics.test_pair` (Ayestaran
-        2024); the capture model and the 1-mismatch metaclonotype grouping
-        (`vdjtools.dynamics.capture_rates`, `test_metaclonotypes`) port the VDJtrack pipeline
+        2024); the capture model and the 1-mismatch paratope motif grouping
+        (`vdjtools.dynamics.capture_rates`, `test_paratope_motifs`) port the VDJtrack pipeline
         (Pavlova, Zvyagin & Shugay, *Front Immunol* 2024).
         """
     )

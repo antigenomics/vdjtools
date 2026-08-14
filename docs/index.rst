@@ -95,9 +95,9 @@ Capabilities (see the :doc:`API reference <api>` and the project ROADMAP):
 - **Features** — CDR physicochemical profiles, k-mer / V+k-mer summaries.
 - **Overlap** — sample overlap and TCRnet (via vdjmatch/seqtree), similarity-aware overlap, clustering.
 - **Preprocess** — downsampling, error-correction, batch-effect correction, pooling/joining.
-- **Biomarker** — incidence-based association (Fisher) and metaclonotype grouping.
+- **Biomarker** — incidence-based association (Fisher) and paratope motif grouping.
 - **Dynamics** — longitudinal clonotype tracking: paired within-donor expansion testing, the VDJtrack
-  size-bucket recapture model, metaclonotype-grouped testing, and an edgeR NB-exact caller.
+  size-bucket recapture model, paratope motif-grouped testing, and an edgeR NB-exact caller.
 - **Single-cell** — AIRR Cell / 10x interoperability, chain pairing + QC, paired α/β Pgen, and an
   AnnData / scverse bridge (``.h5ad`` / ``.zarr``).
 

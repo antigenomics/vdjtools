@@ -245,7 +245,7 @@ normalising a whole cohort to a common depth, which is not defined here):
 
    # group near-identical CDR3s (a 1-Hamming ball, V/J-pinned) BEFORE testing, for power on
    # convergent expansions — scope "1,0,0,1" = 1 substitution, "1,1,1,1" = 1 edit (Levenshtein)
-   grouped = dynamics.test_metaclonotypes(day0, day15, scope="1,0,0,1")
+   grouped = dynamics.test_paratope_motifs(day0, day15, scope="1,0,0,1")
 
    # complementary edgeR NB-exact caller (TMM + qCML common dispersion) -> log2FC + p
    called = dynamics.expansion_test(day0, day15)
@@ -323,7 +323,7 @@ The **match scope** is set by ``key`` (``(junction_aa,)`` / ``+v`` / ``+v+j``) a
    the Vlasova-2026 operation, and it delegates the search to ``vdjmatch.cluster.overlap``.
 
 ``"1mm"``
-   **Clustering** via :func:`~vdjtools.biomarker.metaclonotypes`: candidates are *merged* into
+   **Clustering** via :func:`~vdjtools.biomarker.paratope motifs`: candidates are *merged* into
    groups and the group is tested. A legitimate operation, but a different one — it belongs
    *downstream* of a biomarker list (building a Hamming graph, a classifier), not to discovery.
    Use ``"fuzzy"`` to find biomarkers; use ``"1mm"`` to group them afterwards.
@@ -366,7 +366,7 @@ chains — in-silico α-β pairing (Howie 2015, Vlasova 2026) and same-chain co-
    biomarker.cooccurrence(cohort, chain_a="TRA", chain_b="TRB", evalue=True)   # α-β pairs
    biomarker.cooccurrence(cohort, chain_a="TRB", chain_b=None)                  # same-chain pairs
 
-   biomarker.metaclonotypes(cohort)       # group near-identical CDR3s (1-mismatch + V/J) -> meta_id
+   biomarker.paratope_motifs(cohort)       # group near-identical CDR3s (1-mismatch + V/J) -> motif_id
 
 .. warning::
 

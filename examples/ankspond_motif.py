@@ -154,10 +154,10 @@ def _(MOTIF, V_GENE, J_GENE, clones, contrast, donors, fisher_exact, hamming1_ba
 def _(mo):
     mo.md(
         r"""
-        ## 3 · The motif is a convergent family (metaclonotype clustering)
+        ## 3 · The motif is a convergent family (paratope motif clustering)
 
         The nine motif clonotypes are near-variants of one another — a **convergent** response, not
-        one public clone. `vdjtools.biomarker.metaclonotypes` clusters the AS patients' TRBV9/TRBJ2-3
+        one public clone. `vdjtools.biomarker.paratope motifs` clusters the AS patients' TRBV9/TRBJ2-3
         CDR3s within one substitution (single-linkage); the largest component is the AS27 family.
         """
     )
@@ -166,24 +166,24 @@ def _(mo):
 
 @app.cell
 def _(MOTIF, V_GENE, J_GENE, clones, donors, mo, pl):
-    from vdjtools.biomarker.metaclonotype import metaclonotypes
+    from vdjtools.biomarker.paratope import paratope_motifs
 
     _as = donors.filter(pl.col("disease_status") == "as")["donor"].to_list()
     _v = (clones.filter((pl.col("v_call") == V_GENE) & (pl.col("j_call") == J_GENE)
                         & pl.col("donor").is_in(_as))
           .select("junction_aa", "v_call", "j_call").unique())
-    meta_id = metaclonotypes(_v, scope="1,0,0,1", match_v=True, match_j=True)
-    _sizes = meta_id.group_by("meta_id").len().sort("len", descending=True)
-    _big = _sizes["meta_id"][0]
-    fam = (meta_id.filter(pl.col("meta_id") == _big)
+    motif_id = paratope_motifs(_v, scope="1,0,0,1", match_v=True, match_j=True)
+    _sizes = motif_id.group_by("motif_id").len().sort("len", descending=True)
+    _big = _sizes["motif_id"][0]
+    fam = (motif_id.filter(pl.col("motif_id") == _big)
            .with_columns(pl.col("junction_aa").is_in(MOTIF).alias("in_komech"))
            .sort("in_komech", descending=True))
     mo.vstack([
-        mo.md(f"Largest TRBV9/TRBJ2-3 metaclonotype: **{fam.height} CDR3 variants**, of which "
+        mo.md(f"Largest TRBV9/TRBJ2-3 paratope motif: **{fam.height} CDR3 variants**, of which "
               f"**{int(fam['in_komech'].sum())}** are Komech-2018 clonotypes. A sample:"),
         fam.select("junction_aa", "in_komech").head(14),
     ])
-    return fam, meta_id
+    return fam, motif_id
 
 
 @app.cell
@@ -195,7 +195,7 @@ def _(mo):
         AS patients carry it far more than B27+ healthy donors (the confounded "AS vs all healthy"
         inflates the effect, and B27 carriage among the healthy is null — so it is disease, not
         carriage). It is a **convergent family** of near-variant CDR3s, recovered here by
-        `biomarker.metaclonotypes`. V-pinning is load-bearing — unpinned, wrong-V convergents leak
+        `biomarker.paratope motifs`. V-pinning is load-bearing — unpinned, wrong-V convergents leak
         into the healthy arm. The full campaign (Pgen of the motif under the native model, VDJdb
         cross-check, de-novo V+k-mer discovery) is `bench/bm_ankspond.py`.
         """

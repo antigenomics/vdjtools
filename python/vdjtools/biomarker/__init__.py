@@ -1,17 +1,17 @@
-"""vdjtools.biomarker — incidence association, co-occurrence, and metaclonotype grouping.
+"""vdjtools.biomarker — incidence association, co-occurrence, and paratope motif grouping.
 
 Clonotype-association testing across a cohort of repertoires (Emerson 2017, Howie 2015,
 De Witt 2018, Vlasova 2026). :func:`association` tests each clonotype feature's subject
 incidence against a condition (binary / category / stratified) with a choice of test;
 :func:`cooccurrence` tests feature-vs-feature co-occurrence (α-β pairing, same-chain);
 :mod:`condition` builds the phenotype design; :func:`fisher_association` is the Emerson
-Fisher special case; :func:`metaclonotypes` groups 1-mismatch variants.
+Fisher special case; :func:`paratope_motifs` groups 1-mismatch variants.
 """
 from . import condition, stats
 from .association import FeatureFrame, association, prepare_fuzzy_features, select_candidates
 from .cooccurrence import cooccurrence
 from .fisher import fisher_association
-from .metaclonotype import metaclonotypes
+from .paratope import paratope_motifs
 
 __all__ = [
     "association",          # general incidence association (any test / condition / scope)
@@ -20,7 +20,7 @@ __all__ = [
     "cooccurrence",         # feature-vs-feature co-occurrence (α-β + same-chain)
     "select_candidates",    # public features over an incidence count / fraction threshold
     "fisher_association",   # Emerson-2017 Fisher special case (back-compat)
-    "metaclonotypes",       # edit-scope metaclonotype grouping (1mm matching)
+    "paratope_motifs",       # edit-scope paratope motif grouping (1mm matching)
     "condition",            # phenotype-design builders (binary / categorical / HLA / CMH)
     "stats",                # vectorised 2×2 test kernels
 ]

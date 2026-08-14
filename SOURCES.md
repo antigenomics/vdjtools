@@ -290,13 +290,13 @@ Public TCRβ vaccination time courses for the `vdjtools.dynamics` framework + th
 | Tick-borne encephalitis (TBEV) | HF [`isalgo/airr_tbev_vac`](https://huggingface.co/datasets/isalgo/airr_tbev_vac) | `samples/{sample}.airr.tsv.gz`; `metadata.tsv` (donor, day, phase, cell_subset CD4/CD8/bulk, full HLA typing) | `hf_hub_download` | **experimental** — TCRβ, inactivated TBE (two-dose) vaccination |
 
 Method provenance: the capture / recapture model (`dynamics.capture`) and 1-mismatch
-metaclonotype grouping (`dynamics.groups`) are a Python port of **VDJtrack**
+paratope motif grouping (`dynamics.groups`) are a Python port of **VDJtrack**
 (`github.com/antigenomics/vdjtrack`, read-only oracle at `~/vcs/code/vdjtrack`), i.e. Pavlova,
 Zvyagin & Shugay, *Front Immunol* 2024, [10.3389/fimmu.2024.1321603](https://doi.org/10.3389/fimmu.2024.1321603).
 The per-clonotype `test_pair` (N_eff + Fisher) is Ayestaran, PhD thesis, Cambridge 2024. The
 edgeR NB-exact caller (`dynamics.expansion`) is that paper's §2.5 complementary method — **derived/computed**, not a dataset.
 
-## Phase 16 — motif / metaclonotype PWMs (control background + VDJdb interop)
+## Phase 16 — motif / paratope motif PWMs (control background + VDJdb interop)
 
 The control repertoires below are the **null for every E-value in this repo** — `overlap.tcrnet`,
 `overlap.alice`, `preprocess.correct` and now `motif.pipeline.discover` all calibrate against one of

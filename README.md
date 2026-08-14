@@ -51,9 +51,9 @@ antigenomics engines it delegates to are **base dependencies**:
 |---|---|
 | [arda](https://github.com/antigenomics/arda) | the germline reference (V/D/J + CDR3 anchors), model engine, annotation |
 | [seqtree](https://github.com/antigenomics/seqtree) | fuzzy search / e-values → error correction, similarity overlap, TCRnet |
-| [vdjmatch](https://github.com/antigenomics/vdjmatch) | sample overlap, TCRnet, metaclonotypes |
+| [vdjmatch](https://github.com/antigenomics/vdjmatch) | sample overlap, TCRnet, paratope motifs |
 
-So `preprocess.correct()`, `overlap.tcrnet()`, `biomarker.metaclonotypes()` and
+So `preprocess.correct()`, `overlap.tcrnet()`, `biomarker.paratope_motifs()` and
 `model.reference.load_germline()` all just work from a plain install — and downstream libraries
 can depend on plain `vdjtools` and rely on them being there. All three are imported **lazily**, so
 `import vdjtools` stays light; between them they add only `requests` on top of what vdjtools
@@ -279,7 +279,7 @@ from vdjtools import dynamics
 
 # paired within-donor test: emergent / expanded / persistent / contracted / vanishing
 tracked = dynamics.test_pair(day0, day15)                  # depth handled per-pair (effective N)
-grouped = dynamics.test_metaclonotypes(day0, day15, scope="1,0,0,1")  # 1-Hamming CDR3 ball first
+grouped = dynamics.test_paratope_motifs(day0, day15, scope="1,0,0,1")  # 1-Hamming CDR3 ball first
 called  = dynamics.expansion_test(day0, day15)             # edgeR NB-exact caller (log2FC + p)
 
 # VDJtrack size-bucket recapture model — recapture fraction per clone-size class (Beta bands);
@@ -353,11 +353,17 @@ suites (`RUN_BENCHMARK=1`).
 - **Features** — CDR physicochemical profiles, k-mer / V+k-mer summaries.
 - **Overlap** — sample overlap and TCRnet (via vdjmatch/seqtree), similarity-aware overlap, clustering.
 - **Preprocess** — downsampling, error-correction, VJ-usage batch-effect correction, pooling/joining.
-- **Biomarker** — incidence association (Fisher / χ² / Bayesian / permutation) vs binary / HLA-allele / CMH-stratified conditions; α-β & same-chain co-occurrence pairing; metaclonotypes.
+- **Biomarker** — incidence association (Fisher / χ² / Bayesian / permutation) vs binary / HLA-allele / CMH-stratified conditions; α-β & same-chain co-occurrence pairing; paratope motifs.
 - **Dynamics** — longitudinal clonotype tracking between timepoints: the paired within-donor
   expansion test (emergent / expanded / persistent / contracted / vanishing), the VDJtrack
-  size-bucket **recapture model**, metaclonotype-grouped testing, and an edgeR NB-exact caller
+  size-bucket **recapture model**, paratope motif-grouped testing, and an edgeR NB-exact caller
   ([`vdjtools.dynamics`](python/vdjtools/dynamics)).
+- **Paratope motifs** — convergent clonotype families and the PWMs that describe them: TCRnet-
+  prefiltered similarity graph, community detection, information and background-subtracted
+  (selection) logos, the community-outlined graph and the dendrogram-with-logos motif tree, VDJdb
+  `motif_pwms` interop, and a Beta-Binomial enrichment test of a VDJdb hit list against a control
+  repertoire annotated identically ([`vdjtools.motif`](python/vdjtools/motif),
+  [`examples/motif_gallery.py`](examples/motif_gallery.py)).
 - **Single-cell** — AIRR Cell / 10x interoperability, chain pairing + QC, paired α/β Pgen, and a
   `to_anndata` bridge into the scverse ecosystem (writes `.h5ad` / `.zarr` via AnnData).
 

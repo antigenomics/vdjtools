@@ -48,7 +48,7 @@ def _(mo):
           or CDR3 **+ V + J** (Emerson's definition)?
         - **exact vs 1-mismatch** — must two subjects share the *identical* CDR3, or
           does a single amino-acid substitution still count (grouping near-variants
-          into a **metaclonotype**)?
+          into a **paratope motif**)?
 
         Every significant hit is checked against **VDJdb** — do the TCRβs our
         statistics flag as CMV-associated actually appear there as CMV-specific, with
@@ -245,7 +245,7 @@ def _(mo):
          "HLA-A*02 (two-sided)": "hla"}, value="CMV (enrichment, one-tailed)",
         label="Phenotype")
     match = mo.ui.dropdown(
-        {"exact CDR3": "exact", "1 mismatch (metaclonotype)": "1mm"},
+        {"exact CDR3": "exact", "1 mismatch (paratope motif)": "1mm"},
         value="exact CDR3", label="CDR3 matching")
     key = mo.ui.dropdown(
         {"CDR3 + V + J (Emerson)": "vj", "CDR3 + V": "v", "CDR3 only": "cdr3"},
@@ -343,7 +343,7 @@ def _(mo):
 
         The exact-match column above undercounts biology: a CMV-driving TCRβ and a
         VDJdb entry can differ by a single residue. Switch **CDR3 matching → 1
-        mismatch** to group near-variants into metaclonotypes; the cell below also asks
+        mismatch** to group near-variants into paratope motifs; the cell below also asks
         the looser question directly — how many of our top hits have a VDJdb-CMV
         neighbour **within one substitution** (`vdjmatch.cluster.overlap`)?
         """

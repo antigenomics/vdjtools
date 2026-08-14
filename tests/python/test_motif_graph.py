@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("vdjmatch")
 
-from vdjtools.biomarker.metaclonotype import metaclonotypes  # noqa: E402
+from vdjtools.biomarker.paratope import paratope_motifs  # noqa: E402
 from vdjtools.io.schema import COUNT, FREQ, JUNCTION_AA, J_CALL, V_CALL  # noqa: E402
 from vdjtools.motif import communities, discover, edges, presets  # noqa: E402
 from vdjtools.motif.pipeline import summarize  # noqa: E402
@@ -85,22 +85,22 @@ def test_levenshtein_scope_admits_an_indel():
 # --------------------------------------------------------------------------- communities
 
 
-def test_communities_reproduce_the_metaclonotype_partition():
-    """The public `metaclonotypes()` grouping is unchanged by the reimplementation.
+def test_communities_reproduce_the_paratope_motif_partition():
+    """The public `paratope_motifs()` grouping is unchanged by the reimplementation.
 
-    `metaclonotypes` used a hand-rolled union-find; it now calls `edges` + scipy connected
+    `paratope_motifs` used a hand-rolled union-find; it now calls `edges` + scipy connected
     components. Same input, same partition -- checked as a set of frozensets so the arbitrary
     label numbering cannot make this pass or fail spuriously.
     """
     df = _frame(_star() + _star("CASSPRTGELFFX"[:13], "AG") + _noise(400, seed=3))
-    meta = metaclonotypes(df, scope="1,0,0,1")
+    meta = paratope_motifs(df, scope="1,0,0,1")
     assert meta.height == df.select(JUNCTION_AA, V_CALL, J_CALL).unique().height
 
     uniq = df.select(JUNCTION_AA, V_CALL, J_CALL).unique(maintain_order=True)
     lab = communities(edges(uniq, scope="1,0,0,1"), uniq.height, method="components")
     direct = {frozenset(np.flatnonzero(lab == k).tolist()) for k in set(lab.tolist())}
     by_id = (meta.join(uniq.with_row_index("_i"), on=[JUNCTION_AA, V_CALL, J_CALL])
-             .group_by("meta_id").agg(pl.col("_i")))
+             .group_by("motif_id").agg(pl.col("_i")))
     viaapi = {frozenset(r) for r in by_id["_i"].to_list()}
     assert viaapi == direct
 
@@ -281,7 +281,7 @@ def test_discover_recovers_a_planted_motif_and_nothing_else():
                                 extend=False)
     assert members.height and summary.height >= 1
     top = summary.row(0, named=True)
-    got = set(members.filter(pl.col("meta_id") == top["meta_id"])[JUNCTION_AA].to_list())
+    got = set(members.filter(pl.col("motif_id") == top["motif_id"])[JUNCTION_AA].to_list())
     assert got <= set(motif), f"noise leaked into the motif: {sorted(got - set(motif))}"
     assert len(got) >= 5
     assert top["lengths"] == "13" and top["n_len"] == 1
@@ -311,5 +311,5 @@ def test_discover_returns_empty_frames_when_nothing_is_enriched():
 
 
 def test_summarize_is_empty_safe():
-    out = summarize(pl.DataFrame(schema={"meta_id": pl.Int64}))
+    out = summarize(pl.DataFrame(schema={"motif_id": pl.Int64}))
     assert out.height == 0 and "freq_sum" in out.columns

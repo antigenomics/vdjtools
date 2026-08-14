@@ -432,7 +432,7 @@ VJ-usage batch-effect correction.
 Repertoire dynamics (``vdjtools.dynamics``)
 -------------------------------------------
 
-Longitudinal **within-donor** clonotype testing across timepoints. Three complementary tools: a per-clonotype paired test (Ayestaran 2024) with per-pair effective sample size, deterministic downscale, two-tailed Fisher, and a five-way classification (emergent / expanded / persistent / contracted / vanishing); the same test on 1-Hamming / 1-Levenshtein CDR3 metaclonotype groups; and the VDJtrack size-bucket recapture model with an edgeR NB-exact caller (Pavlova, Zvyagin & Shugay 2024). The sibling of ``vdjtools.biomarker`` — that tests incidence across *subjects*, this tests frequency across *timepoints*.
+Longitudinal **within-donor** clonotype testing across timepoints. Three complementary tools: a per-clonotype paired test (Ayestaran 2024) with per-pair effective sample size, deterministic downscale, two-tailed Fisher, and a five-way classification (emergent / expanded / persistent / contracted / vanishing); the same test on 1-Hamming / 1-Levenshtein CDR3 paratope motif groups; and the VDJtrack size-bucket recapture model with an edgeR NB-exact caller (Pavlova, Zvyagin & Shugay 2024). The sibling of ``vdjtools.biomarker`` — that tests incidence across *subjects*, this tests frequency across *timepoints*.
 
 ``vdjtools.dynamics.paired``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -447,7 +447,7 @@ Per-pair ``N_eff`` estimation and the paired clonotype test.
 ``vdjtools.dynamics.groups``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Metaclonotype (1-Hamming / 1-Levenshtein CDR3 ball) grouping before the paired test.
+Paratope motif (1-Hamming / 1-Levenshtein CDR3 ball) grouping before the paired test.
 
 .. automodule:: vdjtools.dynamics.groups
    :members:
@@ -477,7 +477,7 @@ The edgeR-style negative-binomial exact expansion caller (TMM + qCML + beta-bino
 Biomarker association (``vdjtools.biomarker``)
 ----------------------------------------------
 
-Incidence-based clonotype-association testing across a cohort of repertoires (Emerson 2017, Howie 2015, De Witt 2018, Vlasova 2026): feature-vs-condition association (Fisher / χ² / Bayesian / permutation; binary, category, or Cochran–Mantel–Haenszel stratified conditions) and feature-vs-feature co-occurrence (α-β pairing, same-chain co-specificity), with exact or 1-mismatch matching and metaclonotype grouping.
+Incidence-based clonotype-association testing across a cohort of repertoires (Emerson 2017, Howie 2015, De Witt 2018, Vlasova 2026): feature-vs-condition association (Fisher / χ² / Bayesian / permutation; binary, category, or Cochran–Mantel–Haenszel stratified conditions) and feature-vs-feature co-occurrence (α-β pairing, same-chain co-specificity), with exact or 1-mismatch matching and paratope motif grouping.
 
 ``vdjtools.biomarker.association``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -529,12 +529,12 @@ Fisher-exact incidence association (V/J-match, exact / 1mm) — the Emerson-2017
    :undoc-members:
    :show-inheritance:
 
-``vdjtools.biomarker.metaclonotype``
+``vdjtools.biomarker.paratope``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Metaclonotype grouping (fuzzy CDR3 + V/J).
+Paratope motif grouping (fuzzy CDR3 + V/J).
 
-.. automodule:: vdjtools.biomarker.metaclonotype
+.. automodule:: vdjtools.biomarker.paratope
    :members:
    :undoc-members:
    :show-inheritance:

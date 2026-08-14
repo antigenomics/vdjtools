@@ -1,13 +1,13 @@
 """The clonotype similarity graph — neighbour pairs within an edit scope.
 
-A metaclonotype is a connected group in a graph whose nodes are clonotypes and whose edges join
+A paratope motif is a connected group in a graph whose nodes are clonotypes and whose edges join
 CDR3s that are close enough to plausibly bind the same epitope. This module builds that edge list
-and nothing else; grouping the edges into metaclonotypes is :mod:`vdjtools.motif.cluster`, and
+and nothing else; grouping the edges into paratope motifs is :mod:`vdjtools.motif.cluster`, and
 the enrichment prefilter that keeps the graph sparse is :func:`vdjtools.overlap.tcrnet.tcrnet`.
 
 The search is **not** reimplemented: it is delegated to :func:`vdjmatch.cluster.overlap` (native
 ``seqtree`` engine), exactly as :mod:`vdjtools.overlap.fuzzy` and
-:mod:`vdjtools.biomarker.metaclonotype` do. What this module adds is the V/J partitioning and a
+:mod:`vdjtools.biomarker.paratope` do. What this module adds is the V/J partitioning and a
 stable positional index, so an edge list can be handed straight to
 ``scipy.sparse.csgraph.connected_components``.
 

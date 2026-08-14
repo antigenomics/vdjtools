@@ -4,7 +4,7 @@ Given a ground-truth labelling (e.g. the antigen/epitope a clonotype binds) and 
 predicted clustering (cluster ids), these functions score how well the clustering
 recovers the truth. They are the ``clustereval`` family of information-theoretic and
 set-overlap metrics, reimplemented here on a contingency matrix so they can grade any
-clonotype clustering — TCRnet components, metaclonotype groups, GLIPH motifs, …
+clonotype clustering — TCRnet components, paratope motif groups, GLIPH motifs, …
 
 The contingency matrix ``n[i, j]`` counts items with true class ``i`` and predicted
 cluster ``j`` (rows = true classes, columns = clusters), built with

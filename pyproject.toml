@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "vdjtools"  # if the PyPI name is taken, fall back to a distinct dist name (cf. arda -> arda-mapper)
-version = "3.7.2"
+version = "3.8.0"
 description = "TCR/BCR repertoire analysis — Pgen/generation/inference, diversity, overlap, biomarkers (Python + C++)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,7 +43,7 @@ dependencies = [
     # seqtree = the fuzzy-search / e-value engine, vdjmatch = overlap + TCRnet on top of it.
     # Phase 4/5 landed, so they are base deps too: without them a plain install cannot do
     # error correction (preprocess.correct), fuzzy/similarity overlap, TCRnet, or
-    # metaclonotypes -- all advertised capabilities, and none has a fallback. Cheap: seqtree
+    # paratope motifs -- all advertised capabilities, and none has a fallback. Cheap: seqtree
     # itself has ZERO runtime deps and the same wheel matrix as vdjtools; vdjmatch is a
     # pure-python wheel needing only polars (ours) + seqtree. Both are imported lazily.
     "seqtree>=0.6.1",   # 0.6.1 fixes a corrupted MJ A-N contact energy (structural()) and names the bad sequence in gapblock's alphabet error

@@ -1,4 +1,4 @@
-"""Named stringency levels for metaclonotype discovery.
+"""Named stringency levels for paratope motif discovery.
 
 Discovery has half a dozen coupled knobs -- the edit scope, whether V and J must match, the grouping
 the enrichment test calibrates within, the community algorithm, the significance cut -- and most
@@ -74,7 +74,7 @@ _add(MotifPreset(
     rank="recommended",
     summary="Fixed V, J and junction length. One substitution joins two clonotypes.",
     use_cases="Recovering a known public motif; any comparison against VDJdb's own clusters, which "
-              "are built this way; the tightest metaclonotype a repertoire will support.",
+              "are built this way; the tightest paratope motif a repertoire will support.",
     scope="1,0,0,1", match_v=True, match_j=True, grouping="vj", min_size=3,
     notes="Hamming distance is only defined between equal-length strings, so length is fixed by "
           "the scope and does not need to be in the partition key -- adding it was measured to "
