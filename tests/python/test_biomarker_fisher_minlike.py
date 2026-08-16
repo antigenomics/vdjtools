@@ -101,15 +101,14 @@ def _minlike_exact(a, b, c, d) -> Fraction:
     if n == 0:
         return Fraction(1)
     denom = comb(n, present)
-    if denom == 0:
-        return Fraction(1)
 
     def p(k):
         return Fraction(comb(n_pos, k) * comb(n - n_pos, present - k), denom)
 
     lo, hi = max(0, present - (n - n_pos)), min(n_pos, present)
     p_obs = p(a)
-    return sum((p(k) for k in range(lo, hi + 1) if p(k) <= p_obs), Fraction(0))
+    probs = [p(k) for k in range(lo, hi + 1)]
+    return sum((q for q in probs if q <= p_obs), Fraction(0))
 
 
 def test_minlike_pins_pre_rewrite_values():
@@ -162,6 +161,29 @@ def test_minlike_keeps_the_exact_tie_at_the_boundary():
     # boundary would halve it.
     assert np.allclose(got[:20], 2.0 * lower[:20], rtol=1e-12)
     assert got[20] == pytest.approx(1.0)                        # observed table is the mode
+
+
+@pytest.mark.parametrize("n", [1_000, 55_728, 1_000_000])
+def test_minlike_keeps_the_exact_tie_on_a_wide_support(n):
+    """The tie must survive a support wide enough to accumulate rounding.
+
+    The pmf is built by cumulatively summing log term-ratios, so its error grows with the
+    *support width*, not with ``n`` directly. Worst case is exactly symmetric margins
+    (``n_pos = present = n/2``), which both maximise the support and put the observed table's
+    mirror at the far end of it. There the answer is analytically ``2 * P(X <= a)``, so any
+    lost tie shows up as a factor of 2. Measured drift is 1.2e-10 at n = 55,728 and 5e-9 at
+    n = 2e7 (10-million-point support) — 20x inside the 1e-7 tie tolerance at worst.
+    """
+    half = n // 2
+    a = np.unique((np.linspace(0.0, 0.499, 24) * half).astype(np.int64))
+    b = c = half - a
+    d = n - a - b - c
+    p = stats.fisher_p(a, b, c, d, alternative="two-sided-minlike")
+    lower = stats.fisher_p(a, b, c, d, alternative="less")
+    live = lower > 0                       # deep-tail tables underflow to 0 in float64
+    assert live.any()
+    assert np.allclose(p[live], 2.0 * lower[live], rtol=1e-6)
+    assert np.all(p[~live] == 0.0)         # and underflow stays consistent, not spurious
 
 
 @pytest.mark.parametrize("n", [1_000, 55_728, 400_000])

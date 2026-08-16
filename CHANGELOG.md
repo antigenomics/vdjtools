@@ -3,6 +3,69 @@
 Notable changes to vdjtools v2. Releases before 3.0.0 are recorded in the git tags
 (`v2.5.0` … `v2.9.0`) and their commit history.
 
+## Unreleased
+
+### Performance — `fisher_p(..., alternative="two-sided-minlike")` was ~400× slower than `"two-sided"`
+
+`minlike` is the *statistically preferred* two-sided convention — it is what R's `fisher.test` and
+`scipy.stats.fisher_exact` compute — but it cost so much that users were pushed to the
+less-principled doubled-tail alternative purely by runtime. On a k-mer × k-mer contingency screen at
+n = 55,728 it took **45 s for 4,489 cells against 0.23 s for `"two-sided"`**.
+
+Profiling put **99.0% of the wall time in a single line**: `scipy.stats.hypergeom.pmf` over each
+group's full support. That call routes to Boost's exact-arithmetic hypergeometric kernel, which is
+**~30 µs per point** at n ≈ 5·10⁴ — 3,120 calls, 28.2 s of 28.5 s. The kernel now builds the
+support pmf from the exact adjacent-term ratio
+
+```
+P(k) / P(k-1) = (n_pos-k+1)(present-k+1) / (k (n-n_pos-present+k))
+```
+
+as a cumulative sum of logs (~46 ns per point, 640× cheaper, and *more* stable as n grows than a
+`gammaln` closed form, which cancels two log-gammas of order n·log n and would blow past the tie
+tolerance above n ≈ 10⁸). Two further changes: the qualifying tables are located by `searchsorted`
+on the two monotone branches of the unimodal pmf instead of an `argsort` over the whole support,
+and the per-group `inv == g` mask — O(cells) per group, i.e. **quadratic** when nearly every cell is
+its own group, which is exactly the grid case — is replaced by one sort.
+
+k-mer × k-mer grid, one 2×2 table per cell, wall seconds:
+
+| cells  | n       | before  | after     | speedup | `"two-sided"` |
+|-------:|--------:|--------:|----------:|--------:|--------------:|
+|    400 |  55,728 |  14.467 | **0.019** |    774× |         0.025 |
+|  1,600 |  55,728 |  27.085 | **0.052** |    516× |         0.087 |
+|  4,489 |  55,728 |  45.233 | **0.118** |    383× |         0.231 |
+| 10,000 |  55,728 |  68.825 | **0.230** |    299× |         0.480 |
+| 22,500 |  55,728 |       — | **0.431** |       — |         0.993 |
+| 90,000 |  55,728 |       — | **1.003** |       — |         3.227 |
+|  4,489 |   5,000 |   0.597 | **0.057** |     10× |         0.022 |
+|  4,489 | 500,000 |   4.107 | **0.380** |     11× |         0.006 |
+
+The 400× is specific to the n range where Boost's exact branch is at its worst; at n = 5,000 and
+n = 500,000 the same grid gains ~10×. At n = 55,728 `minlike` is now *faster* than `"two-sided"`,
+because `"two-sided"` pays the same Boost cost in `hypergeom.cdf`/`sf`. `fisher_p`'s docstring now
+carries the cost model, since the absence of any warning is part of what made this bite.
+
+`tests/python/test_biomarker_fisher_benchmark.py` (guarded, `RUN_BENCHMARK=1`) reruns the 3.9.1
+kernel against the current one in a single process on its own grid and reproduces 843× / 545× /
+327× at 400 / 1,600 / 4,489 cells, asserting the p-values still agree to 1e-9.
+
+**No p-value changes.** Committed ahead of the rewrite, `tests/python/test_biomarker_fisher_minlike.py`
+pins the branch four ways: 50 golden values captured from 3.9.1; an **exact-rational** brute force
+(`Fraction` + `math.comb`) over every table with cells in 0..9 — so the "at most as likely as
+observed" boundary is decided with no floating point in the oracle at all; `scipy.stats.fisher_exact`
+on symmetric, skewed, zero-cell, tiny and n = 400,000 margins; and the exact-tie invariant on a
+support wide enough to accumulate rounding (symmetric margins at n = 10⁶, where the answer is
+analytically twice the lower tail).
+
+Drift from the 3.9.1 kernel is 2.6·10⁻¹³ across the n = 55,728 grids and 1.1·10⁻¹⁰ at n = 500,000 —
+float64 summation order over the support, not a convention change. scipy agreed with **both** the
+3.9.1 and the new kernel on all 32,560 tables checked (exhaustive cells 0..12, plus symmetric,
+skewed and extreme-tail margins at n = 10³ … 5·10⁶); the tie survives to n = 2·10⁷ with a
+10-million-point support, 20× inside the tolerance. Two tables where 3.9.1 returned 1 ulp below 1.0
+(`(0,0,4,6)` → `0.9999999999999999`, `(20,20,199980,201180)` → `0.9999999999645013`) now return
+exactly `1.0`, matching scipy: normalising the support pmf makes a whole-support answer exact.
+
 ## 3.9.1 — 2026-08-16
 
 ### Fixed — a collapsed gene could be represented by a **non-functional** allele, making Pgen a silent zero

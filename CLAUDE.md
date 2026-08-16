@@ -124,6 +124,13 @@ format-conversion fixtures live there — pull them over when a phase needs them
   MiTCR/tcR dotted dialect (`Read.count`, `CDR3.nucleotide.sequence`) — it needs its own reader.
 - A docs figure once claimed nt Pgen "2.4 ms / 89×" — **never real**. Quote benchmark numbers from
   `2026-vdjtools-benchmark/bench/`, not from prose.
+- **`scipy.stats.hypergeom.pmf` has an undocumented cost cliff.** It routes to Boost's
+  *exact-arithmetic* kernel, whose per-point cost climbs with `M` and then collapses when Boost
+  switches branches: 0.9 µs/pt at M=1e3, 7 µs at M=1e4, **29 µs at M=5.6e4**, 0.8 µs at M=2e5.
+  Repertoire-scale `M` sits in the worst band, so evaluating a pmf point-by-point costs ~600× a log
+  term-ratio recurrence — this made `fisher_p(..., "two-sided-minlike")` 400× slower than
+  `"two-sided"` and pushed users off the statistically preferred convention. `hypergeom.cdf`/`sf`
+  pay the same cliff. Build a pmf over a support from the adjacent-term ratio, not point-by-point.
 
 ## Open loops / next steps
 - **Single-cell interop (`feature/single-cell-interop`) landed for 3.8.0.** Everything routes

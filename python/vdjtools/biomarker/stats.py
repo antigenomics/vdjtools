@@ -28,8 +28,10 @@ from scipy.stats import false_discovery_control, hypergeom, norm
 _ALTERNATIVES = ("greater", "less", "two-sided", "two-sided-minlike")
 
 #: R's ``fisher.test`` relative-error slack when comparing a table's likelihood to the
-#: observed one; scipy's ``fisher_exact`` uses the same guard. Without it, floating-point
-#: noise drops tables that are exactly as likely as the observed table.
+#: observed one. Without it, floating-point noise drops tables that are exactly as likely
+#: as the observed table, which halves p on symmetric margins. (scipy's ``fisher_exact``
+#: uses the same guard with a tighter ``1e-14``; the two agree on every table tested,
+#: because a likelihood within 1e-7 of the observed one is in practice an exact tie.)
 _MINLIKE_RELERR = 1 + 1e-7
 
 
@@ -39,30 +41,82 @@ def _cells(a, b, c, d):
     return np.broadcast_arrays(a, b, c, d)
 
 
+def _support_pmf(n: int, n_pos: int, present: int, lo: int, hi: int) -> np.ndarray:
+    """Hypergeometric pmf over the whole support ``lo..hi``, from the exact term ratio.
+
+    Adjacent terms are related by a ratio of small integers,
+
+        ``P(k) / P(k-1) = (n_pos-k+1)(present-k+1) / (k (n-n_pos-present+k))``
+
+    so the log-pmf is a cumulative sum of exactly-representable logs, shifted to peak at 0
+    and normalised. That is ~600x cheaper per point than ``scipy.stats.hypergeom.pmf``
+    (which routes to Boost's exact-arithmetic kernel, ~30 us/point at ``n`` ~ 5e4) and does
+    not lose precision as ``n`` grows: a ``gammaln`` closed form would cancel two log-gammas
+    of order ``n log n`` against each other and blow past the tie tolerance above n ~ 1e8.
+    Normalising also makes the result sum to exactly 1, so a whole-support answer is 1.0.
+
+    The residual error grows with the *support width* (the cumulative sum), not with ``n``:
+    1.2e-10 on a 27,865-point support, 5e-9 on a 10-million-point one — still 20x inside
+    :data:`_MINLIKE_RELERR` in the worst case.
+    """
+    k = np.arange(lo + 1, hi + 1, dtype=np.float64)
+    logp = np.empty(hi - lo + 1, dtype=np.float64)
+    logp[0] = 0.0
+    np.cumsum(np.log(n_pos - k + 1) + np.log(present - k + 1)
+              - np.log(k) - np.log(n - n_pos - present + k), out=logp[1:])
+    p = np.exp(logp - logp.max())
+    return p / p.sum()
+
+
 def _two_sided_minlike(a, n, n_pos, present) -> np.ndarray:
     """Minimum-likelihood two-sided Fisher p: Σ P(X=k) over all k at most as likely as ``a``.
 
-    Vectorised by grouping on the hypergeometric parameters ``(n, n_pos, present)`` — every
-    feature in a group shares one support and one pmf, so each group costs a single
-    ``hypergeom.pmf`` over its support plus a ``searchsorted``. In the paired-dynamics setting
-    the two library sizes are fixed per pair, so a group is just "features with the same
-    combined count", and the support is ``0..(a+b)`` because the library sizes dwarf it.
+    Grouped on the hypergeometric parameters ``(n, n_pos, present)`` — every feature in a
+    group shares one support and one pmf, so each group costs one :func:`_support_pmf` plus
+    a ``searchsorted`` per branch. In the paired-dynamics setting the two library sizes are
+    fixed per pair, so a group is just "features with the same combined count", and the
+    support is ``0..(a+b)`` because the library sizes dwarf it; on a k-mer x k-mer screen
+    both margins vary and nearly every cell is its own group, which is the case that has to
+    stay cheap.
+
+    Two properties of the hypergeometric do the work. It is **unimodal**, so the tables no
+    more likely than the observed one are exactly two contiguous tails — found by
+    ``searchsorted`` on the two monotone branches, with no ``argsort`` over the support. And
+    the observed table's likelihood is read out of the *same* pmf array as the support's, so
+    a table that ties with the observed one ties to the last bit rather than to whatever two
+    independent evaluations happen to produce.
     """
     out = np.zeros(a.shape, dtype=np.float64)
     flat_a, flat_out = a.reshape(-1), out.reshape(-1)
     keys = np.stack([n.reshape(-1), n_pos.reshape(-1), present.reshape(-1)], axis=-1)
     uniq, inv = np.unique(keys, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)                      # numpy 2.0 briefly returned a column here
+    # Group by sorting once. Masking with `inv == g` inside the loop is O(cells) per group,
+    # i.e. quadratic when nearly every cell is its own group — the grid case.
+    order = np.argsort(inv, kind="stable")
+    bounds = np.searchsorted(inv[order], np.arange(uniq.shape[0] + 1))
     for g, (gn, gk, gd) in enumerate(uniq):
-        sel = inv == g
+        sel = order[bounds[g]:bounds[g + 1]]
         lo, hi = max(0, gd - (gn - gk)), min(gk, gd)
-        support = np.arange(lo, hi + 1)
-        pmf = hypergeom.pmf(support, gn, gk, gd)
-        order = np.argsort(pmf, kind="stable")
-        cum = np.cumsum(pmf[order])
-        p_obs = hypergeom.pmf(flat_a[sel], gn, gk, gd)
-        # Sum the likelihood of every table no more likely than the observed one.
-        idx = np.searchsorted(pmf[order], p_obs * _MINLIKE_RELERR, side="right")
-        flat_out[sel] = np.where(idx > 0, cum[np.maximum(idx - 1, 0)], 0.0)
+        pmf = _support_pmf(gn, gk, gd, lo, hi)
+        size = pmf.size
+        mode = int(pmf.argmax())
+        # The two branches searchsorted runs on. They should already be sorted — a
+        # sequential cumsum of same-signed steps cannot move backwards, and exp and a
+        # positive rescale preserve order — but that leans on three separate float
+        # guarantees, so make the precondition hold by construction instead.
+        rise = np.maximum.accumulate(pmf[:mode + 1])
+        fall = np.maximum.accumulate(pmf[mode:][::-1])
+        cum, rcum = np.cumsum(pmf), np.cumsum(pmf[::-1])[::-1]
+        # Sum the likelihood of every table no more likely than the observed one: the
+        # leading `n_rise` of the rising branch and the trailing `n_fall` of the falling one.
+        thr = pmf[flat_a[sel] - lo] * _MINLIKE_RELERR
+        n_rise = np.searchsorted(rise, thr, side="right")
+        n_fall = np.searchsorted(fall, thr, side="right")
+        p = (np.where(n_rise > 0, cum[np.maximum(n_rise - 1, 0)], 0.0)
+             + np.where(n_fall > 0, rcum[size - np.maximum(n_fall, 1)], 0.0))
+        # The branches share the mode, so they overlap exactly when everything qualifies.
+        flat_out[sel] = np.where(n_rise + n_fall > size, 1.0, p)
     return np.minimum(out, 1.0)
 
 
@@ -81,6 +135,32 @@ def fisher_p(a, b, c, d, alternative: str = "greater") -> np.ndarray:
     ``"two-sided"`` up to exactly 2× larger. Use it when comparing against R or scipy, or when
     the margins are only near-equal; ``"two-sided"`` is kept as the default two-sided
     convention because the association/co-occurrence results were computed with it.
+
+    **Cost.** All four scale linearly in the number of cells, but not identically in ``n``.
+    ``greater``/``less``/``two-sided`` are two ``hypergeom`` tail calls per cell;
+    ``two-sided-minlike`` instead builds the pmf across each distinct support, so it also
+    grows with the number of *distinct* ``(n, a+c, a+b)`` triples and with the support width
+    ``min(a+c, a+b) - max(0, a+b-c-d)``. Seconds for a 4,489-cell k-mer × k-mer screen (every
+    cell its own triple — the worst case for ``minlike``):
+
+    =========  ==============  ==============
+    ``n``      ``two-sided``   ``minlike``
+    =========  ==============  ==============
+    5,000      0.022           0.057
+    55,728     0.231           0.118
+    500,000    0.006           0.380
+    =========  ==============  ==============
+
+    The ``"two-sided"`` column is not monotone in ``n`` because ``hypergeom``'s tail calls
+    route to Boost's exact-arithmetic kernel, which peaks at ~30 µs/point around ``n`` ~ 5·10⁴
+    and is ~30× cheaper either side of that band; ``minlike`` grows smoothly with the support
+    width. At repertoire scale the two are comparable — budget for ``minlike`` costing more
+    when ``n`` is large *and* both margins are broad.
+
+    In 3.9.1 and earlier ``minlike`` called ``hypergeom.pmf`` once per *support point*, so it
+    ran ~400× slower than ``"two-sided"`` — 49 s against 0.23 s for those 4,489 cells at
+    ``n`` = 55,728. If you reached for ``"two-sided"`` to escape that, the reason is gone;
+    choose the convention on statistical grounds.
     """
     if alternative not in _ALTERNATIVES:
         raise ValueError(f"alternative must be one of {_ALTERNATIVES}; got {alternative!r}")
