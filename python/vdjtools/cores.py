@@ -458,6 +458,8 @@ def configure_cli_runtime(argv=None):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('-t', '--threads', type=int)
     args, _ = parser.parse_known_args(argv)
+    if args.threads is not None and args.threads < 0:
+        parser.error("--threads must be non-negative (0 means automatic physical cores)")
     configure_runtime(blas_threads=args.threads)
 
 

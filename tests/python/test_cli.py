@@ -165,6 +165,43 @@ def test_pgen_exact_and_hamming1(tmp_path):
     assert (ball["pgen"] >= exact["pgen"]).all() and (ball["pgen"] > exact["pgen"]).any()
 
 
+def test_pgen_mixed_parquet_threads_and_gene_masks(tmp_path):
+    draws = tmp_path / "draws.parquet"
+    result = runner.invoke(app, ["generate", "-m", "TRB", "-n", "16", "--seed", "42",
+                                 "--productive", "-o", str(draws)])
+    assert result.exit_code == 0, result.output
+    frame = pl.read_parquet(draws).with_row_index("row").with_columns(
+        pl.when(pl.col("row") % 2 == 0).then(pl.col("junction_aa"))
+        .otherwise(pl.col("junction_nt")).alias("seq"),
+        pl.when(pl.col("row") == 0).then(None).otherwise(pl.col("v_call")).alias("v_call"),
+    )
+    frame.write_parquet(draws)
+    tsv = tmp_path / "draws.tsv"
+    frame.write_csv(tsv, separator="\t")
+    scores = []
+    for path, threads in ((tsv, 1), (draws, 1), (draws, 2), (draws, 99999)):
+        out = tmp_path / "scored.parquet"
+        result = runner.invoke(app, ["pgen", str(path), "-m", "TRB", "-c", "seq",
+                                     "--v-col", "v_call", "--j-col", "j_call",
+                                     "--threads", str(threads), "-o", str(out)])
+        assert result.exit_code == 0, result.output
+        scored = pl.read_parquet(out)
+        if path == draws:
+            assert scored.select(frame.columns).equals(frame)
+        scores.append(scored["pgen"].to_list())
+    assert all(score == scores[0] for score in scores)
+    assert all(p > 0 for p in scores[0])
+
+
+@pytest.mark.parametrize("option", ["--v-col", "--j-col"])
+def test_pgen_rejects_missing_explicit_gene_column_before_loading_model(tmp_path, option):
+    queries = tmp_path / "queries.tsv"
+    queries.write_text("junction_aa\nCASSF\n")
+    result = runner.invoke(app, ["pgen", str(queries), option, "missing"])
+    assert result.exit_code == 1
+    assert f"{option} 'missing' not found" in result.output
+
+
 def test_pgen_bad_model():
     r = runner.invoke(app, ["pgen", "x.tsv", "-m", "TRX"])
     assert r.exit_code != 0  # unknown locus is a clean error, not a crash

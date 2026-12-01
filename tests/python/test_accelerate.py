@@ -39,6 +39,14 @@ def test_cli_selects_ceiling_before_command_imports(monkeypatch, flags):
     assert seen == ([None] if not flags else [2])
 
 
+def test_cli_rejects_negative_threads_before_runtime_configuration(monkeypatch, capsys):
+    monkeypatch.setattr(cores, "configure_runtime", lambda **kw: pytest.fail("configured runtime"))
+    with pytest.raises(SystemExit) as exc:
+        cores.configure_cli_runtime(["pgen", "--threads", "-1"])
+    assert exc.value.code == 2
+    assert "--threads" in capsys.readouterr().err
+
+
 @pytest.mark.skipif(cores.available_cores() < 2, reason='requires two allocated CPUs')
 def test_cli_pca_configures_its_selected_ceiling(tmp_path):
     import numpy as np

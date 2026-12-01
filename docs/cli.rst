@@ -262,9 +262,12 @@ Recombination models
    vdjtools pgen seqs.tsv -m TRB -o pgen.tsv       # cf. olga-compute_pgen
    vdjtools pgen seqs.tsv -m TRB --mismatches 1    # and the Hamming-1 ball
 
-``pgen`` takes ``--column`` for the sequence column and ``--v-col`` / ``--j-col`` to condition on the
-observed V and J; ``--type`` selects nucleotide or amino acid, ``auto`` by default, and
-``--no-header`` writes the values alone for piping. ``generate``
+``pgen`` reads TSV or Parquet and appends the scores in input order. Use ``--column`` to select
+the sequence column, and ``--v-col`` / ``--j-col`` to condition on observed alleles. Supplied gene
+columns must exist. Omit a gene option to marginalize over that gene. Use ``--type`` to select
+nucleotide or amino acid input (default ``auto``), and ``--no-header`` for a bare sequence list.
+``--threads`` selects the native CPU budget (default ``0`` uses the allocated physical cores).
+Output is TSV by default, or Parquet for a ``.parquet`` or ``.pq`` output path. ``generate``
 takes ``-n/--number`` for how many sequences to draw, ``--productive``/``--no-productive`` to keep
 only productive draws (on by default, at roughly 3.6 times the cost per kept sequence on TRB), and
 ``--seed`` for reproducibility. Both commands take ``-m/--model`` for a bundled model, or
