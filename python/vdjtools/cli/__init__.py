@@ -103,11 +103,15 @@ def _is_nt(seq: str) -> bool:
 
 
 def _read_seq_table(path: Path, column: Optional[str], no_header: bool) -> tuple[pl.DataFrame, str]:
-    """Read a sequence table; return (frame, sequence-column-name). Tab-separated, strings only."""
+    """Read a raw sequence table and return (frame, sequence-column-name)."""
+    parquet = path.suffix.lower() in (".parquet", ".pq")
     if no_header:
+        if parquet:
+            _err("--no-header is only supported for text input")
         df = pl.read_csv(path, separator="\t", has_header=False, infer_schema_length=0)
         return df, df.columns[0]
-    df = pl.read_csv(path, separator="\t", infer_schema_length=0)
+    df = (pl.read_parquet(path) if parquet else
+          pl.read_csv(path, separator="\t", infer_schema_length=0))
     if column:
         if column not in df.columns:
             _err(f"column {column!r} not found; columns: {df.columns}")
@@ -155,7 +159,7 @@ def models() -> None:
 
 @app.command()
 def pgen(
-    input: Path = typer.Argument(..., help="Table (TSV) or list of CDR3 sequences."),
+    input: Path = typer.Argument(..., help="TSV, Parquet, or a list of CDR3 sequences."),
     model: Optional[str] = typer.Option(None, "--model", "-m", help="Built-in locus: TRA TRB TRG TRD IGH IGK IGL."),
     source: str = typer.Option("isalgo", help="Built-in model set: isalgo | olga-legacy."),
     organism: str = typer.Option('human', help='Built-in model organism: human | mouse.'),
@@ -168,7 +172,9 @@ def pgen(
     approximate_tandem: bool = typer.Option(False, "--approximate-tandem",
         help="Opt in to rank-one AA tandem-history approximation; exact scoring is the default."),
     no_header: bool = typer.Option(False, "--no-header", help="Input is a bare sequence list (no header row)."),
-    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Output TSV (default: stdout)."),
+    threads: int = typer.Option(0, "--threads", "-t", min=0,
+        help="Native kernel CPU budget; 0 uses allocated physical cores."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Output TSV or Parquet (default: TSV to stdout)."),
 ) -> None:
     """Compute generation probability (Pgen) for CDR3 sequences — like ``olga-compute_pgen``.
 
@@ -180,11 +186,14 @@ def pgen(
 
     if seq_type not in ("auto", "aa", "nt"):
         _err("--type must be auto, aa or nt")
-    m = _load_model(model, source, model_path, organism)
     df, seqcol = _read_seq_table(input, column, no_header)
+    for option, name in (("--v-col", v_col), ("--j-col", j_col)):
+        if name is not None and name not in df.columns:
+            _err(f"{option} {name!r} not found; columns: {df.columns}")
+    m = _load_model(model, source, model_path, organism)
     seqs = df[seqcol].to_list()
-    vs = df[v_col].to_list() if v_col and v_col in df.columns else [None] * len(seqs)
-    js = df[j_col].to_list() if j_col and j_col in df.columns else [None] * len(seqs)
+    vs = df[v_col].to_list() if v_col is not None else [None] * len(seqs)
+    js = df[j_col].to_list() if j_col is not None else [None] * len(seqs)
 
     # One batched native call per kind, never one call per sequence: both batch entry points
     # release the GIL and thread across the input. Detection is per sequence, so the two kinds are
@@ -201,8 +210,8 @@ def pgen(
             continue
         sub, subv, subj = [seqs[i] for i in idx], [vs[i] for i in idx], [js[i] for i in idx]
         try:
-            got = (native.pgen_nt_batch(m, sub, subv, subj) if is_nt else
-                   native.pgen_aa_batch(m, sub, subv, subj, mismatches=mismatches,
+            got = (native.pgen_nt_batch(m, sub, subv, subj, threads=threads) if is_nt else
+                   native.pgen_aa_batch(m, sub, subv, subj, mismatches=mismatches, threads=threads,
                        **({"approximate_tandem": True} if approximate_tandem else {})))
         except (ValueError, KeyError, MemoryError) as error:
             _err(str(error))
