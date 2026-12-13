@@ -842,7 +842,7 @@ def infer_nt_many(model: Model, cdr3_aas: list, v: list | None = None, j: list |
     return cols
 
 
-def _alleles_for(idx_of: dict[str, int], name: str) -> list[str]:
+def alleles_for(idx_of: dict[str, int], name: str) -> list[str]:
     """The model alleles a V/J call denotes: itself if it is one, else the gene's alleles.
 
     Real repertoires carry gene-level calls (``TRBV19``); the model is keyed by allele. Passing a
@@ -880,10 +880,13 @@ def pgen_aa_gene_batch(model, cdr3_aas, v, j, *, mismatches=0, threads=0, anchor
     expanded=rows
     for column,index in [('v',vi),('j',ji)]:
         names=rows[column].unique().sort().to_list()
-        mapping=pl.DataFrame({column:names,column+'_allele':[_alleles_for(index,n) for n in names]}).explode(column+'_allele', empty_as_null=True)
+        mapping=pl.DataFrame({column:names,column+'_allele':[alleles_for(index,n) for n in names]}).explode(column+'_allele', empty_as_null=True)
         expanded=expanded.join(mapping,on=column,validate='m:m')
     values=pgen_aa_batch(model,expanded['junction_aa'].to_list(),expanded['v_allele'].to_list(),
                         expanded['j_allele'].to_list(),mismatches=mismatches,threads=threads,
                         **({'anchored_only': True} if anchored_only else {}))
     return expanded.select('_key').with_columns(pl.Series('pgen',values)).group_by('_key').agg(
         pl.col('pgen').sum()).sort('_key')['pgen'].to_list()
+
+
+_alleles_for = alleles_for

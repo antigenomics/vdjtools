@@ -10,7 +10,6 @@ import pytest
 from vdjtools import overlap as O
 from vdjtools.io import schema as S
 
-pytest.importorskip("vdjmatch")
 
 from vdjtools.model import load_bundled                       # noqa: E402
 from vdjtools.model.native import pack, pgen_aa               # noqa: E402

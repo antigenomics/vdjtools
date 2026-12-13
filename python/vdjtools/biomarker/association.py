@@ -59,7 +59,7 @@ def prepare_fuzzy_features(cohort: pl.LazyFrame | pl.DataFrame, key: tuple[str, 
     """Precompute a ``match="fuzzy"`` feature frame once, for reuse across many designs.
 
     The fuzzy search (collecting the cohort's full per-locus CDR3 universe, then
-    :func:`vdjmatch.cluster.overlap`) depends only on ``(cohort, key, candidates, scope)`` —
+    :func:`vdjtools.overlap.junction_pairs`) depends only on ``(cohort, key, candidates, scope)`` —
     never on the phenotype design. A caller testing many designs against the same cohort (e.g.
     one HLA gene per call, same candidates every time) should build this **once** and pass it to
     every :func:`association` call via ``features=``, instead of paying the full search cost on
@@ -91,7 +91,7 @@ def _fuzzy_feature_frame(lf: pl.LazyFrame, key: tuple[str, ...], *, scope: str, 
     neighbour, so ``key=(junction_aa, v_call)`` pins the germline half of the contact surface
     while the CDR3 is allowed to vary by one residue.
 
-    The search delegates to :func:`vdjmatch.cluster.overlap` (seqtree-backed) — never a
+    The search delegates to :func:`vdjtools.overlap.junction_pairs` (seqtree-backed) — never a
     hand-rolled Hamming scan.
     """
     aa = S.JUNCTION_AA
@@ -104,8 +104,8 @@ def _fuzzy_feature_frame(lf: pl.LazyFrame, key: tuple[str, ...], *, scope: str, 
     if not cq or not universe:
         return rows.lazy().select([*key, SAMPLE_ID]), list(key), None
 
-    import vdjmatch.cluster as vc
-    pairs = vc.overlap(cq, universe, scope=scope, threads=kernel_threads(threads))
+    from ..overlap._junctions import junction_pairs
+    pairs = junction_pairs(cq, universe, scope=scope, threads=kernel_threads(threads))
     qmap = pl.DataFrame({"a_idx": np.arange(len(cq), dtype=np.int64), "_cand": cq})
     umap = pl.DataFrame({"b_idx": np.arange(len(universe), dtype=np.int64), aa: universe})
     nb = (pairs.join(qmap, on="a_idx", how="inner").join(umap, on="b_idx", how="inner")

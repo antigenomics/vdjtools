@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       # Building the package compiles the _core ext so autodoc can import vdjtools;
-      # the heavy parent deps (arda, vdjmatch, seqtree) are mocked in docs/conf.py.
+      # the heavy parent deps (arda, seqtree) are mocked in docs/conf.py.
       - name: Install package + docs toolchain
         run: pip install -e ".[docs]"
       - name: Build HTML (fail on warnings)

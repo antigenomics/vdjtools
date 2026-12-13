@@ -38,6 +38,22 @@ def _bundled_key(source: str, locus: str, organism: str) -> str:
     return locus.upper()
 
 
+def bundled_model_path(locus: str, source: str = "isalgo", *, organism: str = "human"):
+    """Return the package resource directory that `load_bundled` reads."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
+    source = _source_family(source)
+    key = _bundled_key(source, locus, organism)
+    directory = "olga" if source == "olga-legacy" else source
+    root = files("vdjtools.model") / "_bundled" / directory / key
+    if not root.is_dir():
+        raise FileNotFoundError(
+            f"no bundled {source!r} model for locus {locus!r} (organism {organism!r}); "
+            f"available: {list_bundled().get(source, [])}"
+        )
+    return root
+
+
 def load_bundled(locus: str, source: str = "isalgo", *, organism: str = "human",
                  collapse: bool = True) -> Model:
     """Load a precomputed model shipped with the package (no OLGA/HuggingFace at runtime).
@@ -67,17 +83,8 @@ def load_bundled(locus: str, source: str = "isalgo", *, organism: str = "human",
         >>> m_arda = load_bundled("TRB", "arda")                     # alias of isalgo, human
         >>> m_mouse = load_bundled("TRB", "arda", organism="mouse")  # alias of isalgo, mouse
     """
-    if source not in SOURCES:
-        raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
+    root = bundled_model_path(locus, source, organism=organism)
     source = _source_family(source)
-    key = _bundled_key(source, locus, organism)
-    directory = "olga" if source == "olga-legacy" else source
-    root = files("vdjtools.model") / "_bundled" / directory / key
-    if not root.is_dir():
-        raise FileNotFoundError(
-            f"no bundled {source!r} model for locus {locus!r} (organism {organism!r}); "
-            f"available: {list_bundled().get(source, [])}"
-        )
     with as_file(root) as path:
         m = load_model(path)
     if collapse and source == "isalgo" and all(g["gene"].n_unique() == g.height for g in m.genomic.values()):

@@ -38,7 +38,7 @@ from scipy.stats import poisson
 
 from ..biomarker.stats import fdr_bh
 from ..model.selection import ALICE_TRB_SELECTION_Q, selection_mass, selection_factor, load_selection_profile, selection_profile_factors
-from ..model.native import _alleles_for as _alleles_for
+from ..model.native import alleles_for as _alleles_for
 from ..io.schema import COUNT, J_CALL, JUNCTION_AA, JUNCTION_NT, LOCUS, V_CALL, add_locus
 
 #: Explicit historical factor; modern defaults use model-specific calibration.
@@ -60,12 +60,12 @@ def _degrees(unique_aa: list[str], expanded_aa: list[str], scope: str, threads: 
     """Nucleotide-clonotype degree of each unique CDR3aa, self included.
 
     ``expanded_aa`` holds one entry per *nucleotide* clonotype, so a hit count over it is already
-    in ALICE's units. ``vdjmatch.cluster.overlap`` returns self-pairs, so the ball is closed —
+    in ALICE's units. ``vdjtools.overlap.junction_pairs`` returns self-pairs, so the ball is closed —
     matching ``λ``, which sums Pgen over the closed ball.
     """
-    from vdjmatch.cluster import overlap
+    from ..overlap._junctions import junction_pairs
 
-    pairs = overlap(unique_aa, expanded_aa, scope=scope, threads=kernel_threads(threads))
+    pairs = junction_pairs(unique_aa, expanded_aa, scope=scope, threads=kernel_threads(threads))
     counts = (pairs.group_by("a_idx").len()
                    .rename({"len": "d"}).sort("a_idx"))
     out = np.zeros(len(unique_aa), dtype=np.int64)
@@ -88,7 +88,7 @@ def alice(sample: pl.DataFrame, model=None, *, locus: str | None = None,
             spanning several loci is scored per locus.
         source: Bundled model source, ``"isalgo"`` by default. Select ``"olga-legacy"`` explicitly
             to reproduce the historical model and its Pgen scale.
-        scope: vdjmatch edit scope defining the neighbourhood (default one substitution).
+        scope: edit scope defining the neighbourhood (default one substitution).
         selection_q: Explicit positive effective multiplier. ``None`` looks up the
             calibrated factor for each bundled model/species/locus, checking model hashes.
             Supplied models and uncalibrated contexts require explicit Q. ``legacy=True``

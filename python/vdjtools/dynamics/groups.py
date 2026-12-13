@@ -7,7 +7,7 @@ each one only weakly. Collapsing a CDR3-neighbourhood into **one metaclonotype**
 running the same paired test on the group, concentrates that signal.
 
 The grouping is delegated to :func:`vdjtools.biomarker.metaclonotypes` (native ``seqtree`` /
-``vdjmatch`` fuzzy search, single-linkage components) — ``scope="1,0,0,1"`` is a 1-substitution
+seqtree fuzzy search, single-linkage components) — ``scope="1,0,0,1"`` is a 1-substitution
 (Hamming) ball, ``"1,1,1,1"`` a 1-edit (Levenshtein) ball. This is the VDJtrack 1-mismatch
 annotation-expansion (``example.Rmd`` / ``vaccination.Rmd``) generalised into the test itself.
 """
@@ -33,7 +33,7 @@ def test_metaclonotypes(a: pl.DataFrame, b: pl.DataFrame, *, scope: str = "1,0,0
     Args:
         a: The earlier sample (canonical clonotype frame).
         b: The later sample.
-        scope: vdjmatch edit scope ``"subs,ins,dels,total"`` — ``"1,0,0,1"`` (default) is a
+        scope: edit scope ``"subs,ins,dels,total"`` — ``"1,0,0,1"`` (default) is a
             1-substitution (Hamming) ball, ``"1,1,1,1"`` a 1-edit (Levenshtein) ball,
             ``"0,0,0,0"`` reduces to exact grouping.
         match_v: Require the same ``v_call`` to group two clonotypes.
@@ -45,9 +45,6 @@ def test_metaclonotypes(a: pl.DataFrame, b: pl.DataFrame, *, scope: str = "1,0,0
         :func:`test_pair`'s output keyed by ``meta_id``, plus a representative ``junction_aa``
         (and ``v_call``/``j_call`` when matched) and ``n_variants`` per group, sorted by
         ``q_value``.
-
-    Raises:
-        ImportError: If vdjmatch is not importable (it is a base dependency).
     """
     from ..biomarker.metaclonotype import metaclonotypes
 

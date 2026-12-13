@@ -4,7 +4,7 @@ Emerson-style incidence association tests each *exact* public TCRβ. A **metaclo
 instead groups clonotypes whose CDR3s are within an edit scope (default one substitution)
 — optionally requiring the same V and/or J — so a family of near-variants counts as one
 biomarker feature. The fuzzy search is **not reimplemented**: it is delegated to
-:func:`vdjmatch.cluster.overlap` (native ``seqtree`` engine), exactly as
+:func:`vdjtools.overlap.junction_pairs` (native ``seqtree`` engine), exactly as
 :mod:`vdjtools.overlap.fuzzy` does. Connected components of the within-scope neighbour
 graph (single-linkage, union-find) become the metaclonotypes.
 
@@ -33,7 +33,7 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
     Args:
         clonotypes: A clonotype frame; must carry ``junction_aa`` and, when the corresponding
             ``match_*`` flag is set, ``v_call`` / ``j_call``.
-        scope: vdjmatch edit-distance scope ``"subs,ins,dels,total"`` (default one
+        scope: edit-distance scope ``"subs,ins,dels,total"`` (default one
             substitution, length-preserving). ``"0,0,0,0"`` reduces to exact grouping.
         match_v: Require the same ``v_call`` for two keys to be grouped.
         match_j: Require the same ``j_call`` for two keys to be grouped.
@@ -43,10 +43,8 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
         The distinct grouping keys (``junction_aa`` plus ``v_call``/``j_call`` as applicable)
         with an added ``meta_id`` column (compact 0-based integer, singletons included).
 
-    Raises:
-        ImportError: If vdjmatch is not importable (it is a base dependency).
     """
-    import vdjmatch.cluster as cluster
+    from ..overlap._junctions import junction_pairs
 
 
     group_cols = []
@@ -86,7 +84,7 @@ def metaclonotypes(clonotypes: pl.DataFrame, *, scope: str = "1,0,0,1",
         if len(cdr3s) < 2:
             continue
         gids = sub["_gid"].to_list()
-        pairs = cluster.overlap(cdr3s, scope=scope, threads=kernel_threads(threads))
+        pairs = junction_pairs(cdr3s, scope=scope, threads=kernel_threads(threads))
         for a, b in zip(pairs["a_idx"].to_list(), pairs["b_idx"].to_list()):
             union(gids[a], gids[b])
 

@@ -1,8 +1,7 @@
-"""Tests for vdjtools.overlap.fuzzy — edit-distance overlap delegated to vdjmatch.
+"""Tests for vdjtools.overlap.fuzzy — edit-distance overlap using seqtree.
 
 The whole point of fuzzy overlap is that it catches near-variant clonotype pairs that
-exact overlap misses; these tests pin that behaviour and the summary metrics. vdjmatch
-(the ``overlap`` extra) is guarded with ``importorskip``.
+exact overlap misses; these tests pin that behaviour and the summary metrics.
 """
 import numpy as np
 import polars as pl
@@ -11,7 +10,6 @@ import pytest
 from vdjtools.io import schema as S
 from vdjtools import overlap as O
 
-pytest.importorskip("vdjmatch")
 
 
 def _sample(cdr3, counts, v=None, j=None):
@@ -66,3 +64,15 @@ def test_fuzzy_exact_pair_is_zero_subs():
     b = _sample(["CASSLAPGF"], [8])
     fo = O.fuzzy_overlap(a, b, scope="1,0,0,1")
     assert fo.height == 1 and fo.row(0, named=True)["n_subs"] == 0
+
+
+def test_junction_pair_contract():
+    junctions = ["CASSF", "CASRF", "CASSF"]
+    within = O.junction_pairs(junctions, scope="0", threads=1)
+    assert set(within.select("a_idx", "b_idx").rows()) == {(0, 2), (2, 0)}
+    cross = O.junction_pairs(junctions, ["CASSF"], scope="1,0,1", threads=1)
+    assert set(cross.select("a_idx", "b_idx", "n_subs").rows()) == {
+        (0, 0, 0), (1, 0, 1), (2, 0, 0),
+    }
+    empty = O.junction_pairs([], junctions, threads=1)
+    assert empty.is_empty() and empty.schema == cross.schema

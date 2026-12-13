@@ -397,6 +397,18 @@ def read_migec(path: str | os.PathLike, n_rows: int | None = None) -> pl.DataFra
     ))
 
 
+def mitcr_junction_expressions(columns: list[str], *, collapse: bool = False) -> list[pl.Expr]:
+    """Build junction and V/J expressions for one MiTCR/tcR frame or batch."""
+    names = {column.lower().lstrip("#"): column for column in columns}
+    aa = _pick(names, "cdr3.amino.acid.sequence")
+    v = _pick(names, "v.gene", "bestvgene")
+    j = _pick(names, "j.gene", "bestjgene")
+    if not (aa and v and j):
+        raise ValueError(f"not a MiTCR/tcR table; have {columns}")
+    gene = _vdj_expr if collapse else _upper_expr
+    return [_unified_expr(aa).alias(JUNCTION_AA), gene(v).alias(V_CALL), gene(j).alias(J_CALL)]
+
+
 def read_mitcr(path: str | os.PathLike, n_rows: int | None = None, *, collapse: bool = True) -> pl.DataFrame:
     """Read a MiTCR / tcR (R package) clonotype table — the dot-separated dialect.
 
@@ -422,12 +434,10 @@ def read_mitcr(path: str | os.PathLike, n_rows: int | None = None, *, collapse: 
     lo = _lower_map(raw.columns)
     count_c = _pick(lo, "read.count")
     nt_c = _pick(lo, "cdr3.nucleotide.sequence")
-    aa_c = _pick(lo, "cdr3.amino.acid.sequence")
-    v_c = _pick(lo, "v.gene", "bestvgene")
-    j_c = _pick(lo, "j.gene", "bestjgene")
     d_c = _pick(lo, "d.gene")
-    if not (count_c and nt_c and aa_c and v_c and j_c):
+    if not (count_c and nt_c):
         raise ValueError(f"not a MiTCR/tcR table; have {raw.columns}")
+    junction, v, j = mitcr_junction_expressions(raw.columns, collapse=collapse)
     count = schema.count_expr(count_c)
     if not collapse:
         value = pl.col(count_c).str.strip_chars()
@@ -437,10 +447,9 @@ def read_mitcr(path: str | os.PathLike, n_rows: int | None = None, *, collapse: 
             raise ValueError('source rows require nonnegative int64 integer counts without missing values')
     gene_expr = _vdj_expr if collapse else lambda col: _upper_expr(col) if col else pl.lit(None, pl.Utf8)
     return _finalize(raw.select(
-        gene_expr(v_c).alias(V_CALL), gene_expr(d_c).alias(D_CALL),
-        gene_expr(j_c).alias(J_CALL),
+        v, gene_expr(d_c).alias(D_CALL), j,
         _upper_expr(nt_c).alias(JUNCTION_NT),
-        _unified_expr(aa_c).alias(JUNCTION_AA),
+        junction,
         count.alias(COUNT),
     ), collapse=collapse)
 

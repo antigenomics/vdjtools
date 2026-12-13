@@ -362,7 +362,7 @@ def _(mo):
     VDJdb entry can differ by a single residue. Switch **CDR3 matching → 1
     mismatch** to group near-variants into metaclonotypes; the cell below also asks
     the looser question directly — how many of our top hits have a VDJdb-CMV
-    neighbour **within one substitution** (`vdjmatch.cluster.overlap`)?
+    neighbour **within one substitution** (`vdjtools.overlap.junction_pairs`)?
     """)
     return
 
@@ -372,16 +372,13 @@ def _(mo, top, vdjdb_cmv):
     if vdjdb_cmv is None:
         _msg = "VDJdb not available — skipped."
     else:
-        try:
-            import vdjmatch.cluster as _vc
-            _ours = top["junction_aa"].unique().to_list()
-            _ref = vdjdb_cmv["cdr3"].unique().to_list()
-            _pairs = _vc.overlap(_ours, _ref, scope="1,0,0,1")
-            _n1 = _pairs["a_idx"].n_unique() if _pairs.height else 0
-            _msg = (f"**{_n1} / {len(_ours)}** top hits have a VDJdb-CMV neighbour "
-                    f"within ≤ 1 substitution (vs the smaller exact-match count above).")
-        except ImportError:
-            _msg = "Install the `[overlap]` extra (`vdjmatch`) for the 1-mismatch match."
+        from vdjtools.overlap import junction_pairs
+        _ours = top["junction_aa"].unique().to_list()
+        _ref = vdjdb_cmv["cdr3"].unique().to_list()
+        _pairs = junction_pairs(_ours, _ref, scope="1,0,0,1")
+        _n1 = _pairs["a_idx"].n_unique() if _pairs.height else 0
+        _msg = (f"**{_n1} / {len(_ours)}** top hits have a VDJdb-CMV neighbour "
+                f"within ≤ 1 substitution (vs the smaller exact-match count above).")
     mo.md(_msg)
     return
 

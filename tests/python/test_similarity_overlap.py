@@ -3,9 +3,9 @@
 The design's correctness anchor is that the continuous ``exp`` kernel has two *exact*
 special cases on the same code path: ``Z = I`` (``kernel="identity"``) must reproduce the
 classical cosine / Morisita-Horn of the shared-frequency vectors to machine precision, and
-``Z = 1[P ≤ θ]`` (``kernel="step"``) must reproduce vdjmatch's fuzzy edit-distance overlap.
+``Z = 1[P ≤ θ]`` (``kernel="step"``) must reproduce fuzzy edit-distance overlap.
 Both are pinned here, alongside a hand-computed 2×2, the metric axioms, and the cluster
-integration. seqtree / vdjmatch / scipy (the ``overlap`` extra) are ``importorskip``-guarded.
+integration. Native searches use seqtree.
 """
 import numpy as np
 import polars as pl
@@ -72,14 +72,13 @@ def test_identity_kernel_recovers_exact_morisita():
     assert res["similarity"] == pytest.approx(mh_classic, rel=1e-12)
 
 
-def test_step_kernel_matches_vdjmatch_fuzzy_mass():
-    """kernel='step', max_penalty=1 → pᵀZq equals vdjmatch's matched-pair frequency mass.
+def test_step_kernel_matches_fuzzy_mass():
+    """kernel='step', max_penalty=1 → pᵀZq equals matched-pair frequency mass.
 
-    Reproduces vdjmatch scope '1,0,0,1' (single substitution, no indels): the fixture
+    Reproduces edit scope '1,0,0,1' (single substitution, no indels): the fixture
     includes a length-differing near pair (CASSAAAAF / CASSAAAF) that BOTH sides must
     exclude (indels prohibited), so this also guards the substitution-only reduction.
     """
-    vc = pytest.importorskip("vdjmatch.cluster")
     a_cdr3 = ["CASSLGQAYEQYF", "CASSPGTEAFF", "CASSAAAAF"]
     a_cnt = [50, 30, 20]
     b_cdr3 = ["CASSLGQAYEQYF", "CASSPGTEAFY", "CASSAAAF"]
@@ -91,7 +90,7 @@ def test_step_kernel_matches_vdjmatch_fuzzy_mass():
 
     pa = np.array(a_cnt, float) / np.sum(a_cnt)
     qb = np.array(b_cnt, float) / np.sum(b_cnt)
-    pairs = vc.overlap(a_cdr3, b_cdr3, scope="1,0,0,1")
+    pairs = O.junction_pairs(a_cdr3, b_cdr3, scope="1,0,0,1")
     mass = sum(pa[r["a_idx"]] * qb[r["b_idx"]] for r in pairs.iter_rows(named=True))
 
     assert mass == pytest.approx(0.305, abs=1e-12)          # verified pinned value

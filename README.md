@@ -30,7 +30,7 @@
 Read receptor tables, measure diversity and overlap, fit recombination models,
 and export statistical feature tables or published corpus signatures. vdjtools is
 a Python/C++ rewrite of the original Groovy/Java tool, using AIRR column names and
-Polars frames. arda, seqtree and vdjmatch supply the shared native/reference engines.
+Polars frames. arda supplies the germline reference and seqtree supplies native sequence search.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas-dark.svg">

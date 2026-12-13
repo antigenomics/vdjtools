@@ -317,3 +317,15 @@ def test_mitcr_source_counts_do_not_round_through_float(tmp_path):
         p.write_text(header+value+'\tTGTGCCAGCAGCTTT\tCASSF\tTRBV2\tTRBJ1-1\n')
         with pytest.raises(ValueError,match='integer counts'):
             convert.read_mitcr(p,collapse=False)
+
+
+def test_mitcr_expressions_preserve_streamed_header_aliases():
+    raw = pl.DataFrame({
+        "#CDR3.amino.acid.sequence": ["CASSF"],
+        "bestVGene": ["trbv1*01"],
+        "bestJGene": ["trbj1*01"],
+    })
+    mapped = raw.select(convert.mitcr_junction_expressions(raw.columns))
+    assert mapped.row(0, named=True) == {
+        "junction_aa": "CASSF", "v_call": "TRBV1*01", "j_call": "TRBJ1*01",
+    }

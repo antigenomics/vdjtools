@@ -2,7 +2,7 @@
 
 Implements the four legacy vdjtools overlap metrics (``OverlapEvaluator``) on an
 exact clonotype match key. This is exact-match only; fuzzy / e-value overlap and
-TCRnet are delegated to vdjmatch (``cluster.overlap`` / ``evalue.query_evalues``).
+TCRnet are delegated to seqtree batch search.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _aggregate(df: pl.DataFrame, key: list[str], *,
     """Collapse to unique clonotype keys, summing counts and recomputing frequency.
 
     ``standard_aa`` first drops CDR3s with non-standard amino acids; ``index`` adds a
-    0-based ``_idx`` row index (the positional key vdjmatch/seqtree return).
+    0-based ``_idx`` row index (the positional key seqtree returns).
     """
     agg = df.group_by(key, maintain_order=True).agg(pl.col(COUNT).sum().alias("_count"))
     if standard_aa:

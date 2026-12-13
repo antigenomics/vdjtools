@@ -315,7 +315,7 @@ k-mer and V+k-mer occurrence summaries.
 Repertoire overlap and TCRnet (``vdjtools.overlap``)
 ----------------------------------------------------
 
-Sample overlap and TCRnet built on vdjmatch / seqtree, including sequence-similarity-aware (TINA / Leinster-Cobbold) overlap, pairwise-distance matrices, clustering / MDS, and tracking.
+Sample overlap and TCRnet built on seqtree, including sequence-similarity-aware (TINA / Leinster-Cobbold) overlap, pairwise-distance matrices, clustering / MDS, and tracking.
 
 ``vdjtools.overlap.metrics``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -340,7 +340,7 @@ Sequence-similarity-weighted (TINA / Leinster-Cobbold) overlap.
 ``vdjtools.overlap.fuzzy``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Fuzzy (mismatch-tolerant) overlap via vdjmatch / seqtree.
+Fuzzy (mismatch-tolerant) overlap via seqtree.
 
 .. automodule:: vdjtools.overlap.fuzzy
    :members:

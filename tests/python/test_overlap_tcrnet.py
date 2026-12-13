@@ -1,9 +1,8 @@
-"""Tests for vdjtools.overlap.tcrnet — neighbourhood-enrichment via vdjmatch e-values.
+"""Tests for vdjtools.overlap.tcrnet — neighbourhood-enrichment via seqtree e-values.
 
 A synthetic planted clique (convergent cluster) must light up as enriched against a
 sea of random CDR3s; a real antigen-specific TRB set (VDJdb GILGFVFTL) must show more
-enrichment than a size-matched random OLGA-generated set. vdjmatch (the ``overlap``
-extra) is guarded; the real-data files skip cleanly when absent.
+enrichment than a size-matched random OLGA-generated set. The real-data files are optional.
 """
 import gzip
 import os
@@ -18,7 +17,6 @@ from scipy.stats import poisson
 from vdjtools.io import schema as S
 from vdjtools import overlap as O
 
-pytest.importorskip("vdjmatch")
 
 # Optional real-data assets (gitignored); the test below skips cleanly when absent. Drop them
 # (or symlink) under ./data_dump/mirpy-assets/, or point $MIRPY_ASSETS at a checkout.
@@ -76,8 +74,8 @@ def test_tcrnet_counts_public_clones_in_the_background():
     """The control-side self-hit fix, pinned.
 
     The query is a member of its own sample's index but NOT of the control, so the two sides
-    need opposite treatment. vdjmatch's ``exclude_exact=True`` punctures distance-0 hits on
-    *both* (its own docstring: "use when queries may be members of the target/control"), which
+    need opposite treatment. seqtree's ``exclude_exact=True`` punctures distance-0 hits on
+    *both*, which
     silently discarded genuine public-clone neighbours from the background, understating E and
     inflating significance — anti-conservative, and worst exactly on the public clonotypes a
     TCRnet run is most likely to report.

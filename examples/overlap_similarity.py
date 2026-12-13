@@ -303,7 +303,7 @@ def _(mo):
 
     `tcrnet` asks a related question *within* a sample: which CDR3s sit in a dense
     1-substitution neighbourhood far above what a background generation model
-    predicts (`vdjmatch` / `seqtree` e-values)? These enriched hubs are the
+    predicts (`seqtree` e-values)? These enriched hubs are the
     convergent, likely antigen-driven clusters.
     """)
     return
@@ -312,17 +312,14 @@ def _(mo):
 @app.cell
 def _(mo, reps, tcrnet):
     _one = next(iter(reps.values()))
-    try:
-        net = tcrnet(_one, locus="TRB", species="human")
-        _enr = net.sort("p_enrichment").head(8)
-        _cols = [c for c in ("junction_aa", "v_call", "n_target", "n_control",
-                             "E", "p_enrichment") if c in _enr.columns]
-        _out = mo.vstack([
-            mo.md(f"**{net.filter(net['p_enrichment'] < 0.05).height}** CDR3s enriched "
-                  f"(p<0.05) of {net.height:,} tested — top convergent hubs:"),
-            _enr.select(_cols)])
-    except ImportError:
-        _out = mo.md("Install the `[overlap]` extra (`vdjmatch`, `seqtree`) for TCRnet.")
+    net = tcrnet(_one, locus="TRB", species="human")
+    _enr = net.sort("p_enrichment").head(8)
+    _cols = [c for c in ("junction_aa", "v_call", "n_target", "n_control",
+                         "E", "p_enrichment") if c in _enr.columns]
+    _out = mo.vstack([
+        mo.md(f"**{net.filter(net['p_enrichment'] < 0.05).height}** CDR3s enriched "
+              f"(p<0.05) of {net.height:,} tested — top convergent hubs:"),
+        _enr.select(_cols)])
     _out
     return
 

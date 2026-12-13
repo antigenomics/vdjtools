@@ -16,7 +16,7 @@ identical), symmetric, with ``Zᵢᵢ = 1``:
 - ``kernel="exp"`` — ``Zᵢⱼ = exp(−Pᵢⱼ/τ)`` (Leinster-Cobbold / Nei); ``τ`` defaults to
   ``SubstitutionMatrix.blosum62().scale()`` (= 14).
 - ``kernel="step"`` — ``Zᵢⱼ = 1[Pᵢⱼ ≤ max_penalty]``. On unit cost with indels prohibited
-  this is exactly vdjmatch's fuzzy edit-distance overlap.
+  this is exactly fuzzy edit-distance overlap.
 - ``kernel="identity"`` — ``Z = I`` (match on the clonotype key). This recovers the exact
   frequency overlap: cosine collapses to the classical cosine of the shared-frequency
   vectors and Morisita to the classical Morisita-Horn index.
@@ -125,7 +125,7 @@ def _resolve_matrix(seqtree, matrix, kernel: str):
         return matrix
     if kernel == "exp":
         return seqtree.SubstitutionMatrix.blosum62()
-    return None  # step: unit cost (edit-count penalty), matches vdjmatch
+    return None  # step: unit cost (edit-count penalty), matches fuzzy overlap
 
 
 def _gap_prior(seqtree, gap_prior, matrix):
@@ -262,7 +262,7 @@ def similarity_matrix(a: pl.DataFrame, b: pl.DataFrame, *,
             common frame), ``"none"``, or a ``seqtree.GapPrior``.
         gap_open: Block-opening cost. Defaults to the seqtree score default for ``"exp"``
             and to a gap-prohibiting value for ``"step"`` (substitution-only, matching
-            vdjmatch's default scope).
+            the default fuzzy scope).
         dense: Force the dense (``True``) or sparse (``False``) path; ``None`` auto-selects
             (dense while ``max(n_a, n_b) ≤ 1500``).
         threads: Worker threads for the native search (``0`` = all cores).
@@ -301,7 +301,7 @@ def similarity_matrix(a: pl.DataFrame, b: pl.DataFrame, *,
         if max_penalty is None:
             max_penalty = 1
         if gap_open is None:
-            gap_open = 10 ** 6  # prohibit indels: substitution-only, = vdjmatch scope
+            gap_open = 10 ** 6  # prohibit indels: substitution-only, the fuzzy scope
     else:  # exp
         if max_penalty is None:
             # Sparse exp neighbourhood cutoff: drop kernel weights below ~1e-3.
