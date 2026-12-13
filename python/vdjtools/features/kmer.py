@@ -30,7 +30,7 @@ from ..io.schema import (
 )
 
 
-def _explode_kmers(df: pl.DataFrame, k: int, flank: int = 0) -> pl.DataFrame:
+def explode_kmers(df: pl.DataFrame, k: int, flank: int = 0) -> pl.DataFrame:
     """Explode each clonotype's ``junction_aa`` into overlapping k-mers (column ``kmer``).
 
     Rows whose junction is shorter than ``k`` (or, with ``flank``, whose core is) contribute no
@@ -79,7 +79,7 @@ def kmer_profile(df, k: int = 3, weight: str = "reads",
     """
     df = df if LOCUS in column_names(df) else add_locus(df)
     df = df.with_columns(weight_expr(weight).alias("weight"))
-    df = _explode_kmers(df, k, flank)
+    df = explode_kmers(df, k, flank)
     group = [*by, *([LOCUS, "kmer"] if by_locus else ["kmer"])]
     return (df.group_by(group, maintain_order=True)
               .agg(pl.col("weight").sum())
@@ -113,7 +113,7 @@ def v_kmer_c_profile(df, k: int = 3, weight: str = "reads",
     df = df if LOCUS in column_names(df) else add_locus(df)
     v = pl.col(V_CALL) if keep_allele else strip_allele(pl.col(V_CALL))
     df = df.with_columns(v.alias(V_CALL), weight_expr(weight).alias("weight"))
-    df = _explode_kmers(df, k, flank)
+    df = explode_kmers(df, k, flank)
     group = [*by, *([LOCUS, V_CALL, "kmer", C_CALL] if by_locus
                     else [V_CALL, "kmer", C_CALL])]
     return (df.group_by(group, maintain_order=True)
@@ -161,7 +161,7 @@ def kmer_cohort(cohort: pl.DataFrame | pl.LazyFrame, k: int = 4, flank: int = 4,
         raise ValueError(f"cohort must carry {SAMPLE_ID!r}; got {df.columns}")
     v = pl.col(V_CALL) if keep_allele else strip_allele(pl.col(V_CALL))
     df = df.with_columns(v.alias(V_CALL))
-    return _explode_kmers(df, k, flank).select(SAMPLE_ID, V_CALL, "kmer").unique()
+    return explode_kmers(df, k, flank).select(SAMPLE_ID, V_CALL, "kmer").unique()
 
 
 def motif_profile(df: pl.DataFrame, *, shapes=("XXX", "XX_X", "X_XX"), alphabet="imgt11",
@@ -215,7 +215,7 @@ def motif_profile(df: pl.DataFrame, *, shapes=("XXX", "XX_X", "X_XX"), alphabet=
     base = base.filter(pl.col(JUNCTION_AA).str.contains(r'^C.*[FW]$'))
     out = []
     for shape in shapes:
-        windows = _explode_kmers(base, len(shape), flank).filter(
+        windows = explode_kmers(base, len(shape), flank).filter(
             pl.col('kmer').str.contains(r'^[ACDEFGHIKLMNPQRSTVWY]+$'))
         if windows.is_empty():
             continue
@@ -238,3 +238,6 @@ def motif_profile(df: pl.DataFrame, *, shapes=("XXX", "XX_X", "X_XX"), alphabet=
             pl.lit(shape).alias('shape'), pl.lit(float(eligible / total)).alias('eligible_frac'),
             pl.lit(float(unknown / eligible) if eligible else 0.0).alias('unknown_v_frac')).select(list(schema)))
     return pl.concat(out).sort('shape', 'context', 'motif') if out else pl.DataFrame(schema=schema)
+
+
+_explode_kmers = explode_kmers

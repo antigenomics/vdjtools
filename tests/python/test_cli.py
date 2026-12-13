@@ -351,7 +351,6 @@ def test_dynamics_errors_on_an_unfittable_pair(tmp_path, gen):
 
 
 def test_tcrnet_command(tmp_path, gen):
-    pytest.importorskip("vdjmatch")
     p = tmp_path / "s.tsv"
     _write_airr(p, gen, seed=31)
     r = runner.invoke(app, ["tcrnet", str(p), "--locus", "TRB"])
@@ -360,7 +359,6 @@ def test_tcrnet_command(tmp_path, gen):
 
 
 def test_alice_command(tmp_path, gen):
-    pytest.importorskip("vdjmatch")
     p = tmp_path / "s.tsv"
     _write_airr(p, gen, seed=41)
     r = runner.invoke(app, ["alice", str(p), "--locus", "TRB"])

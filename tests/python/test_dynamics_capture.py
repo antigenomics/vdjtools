@@ -103,12 +103,7 @@ def test_capture_test_null_when_groups_equal():
 
 
 # --------------------------------------------------------------------------- metaclonotype grouping
-@pytest.fixture
-def _vdjmatch():
-    pytest.importorskip("vdjmatch")
-
-
-def test_metaclonotypes_collapses_1mm_family(_vdjmatch):
+def test_metaclonotypes_collapses_1mm_family():
     rng = np.random.default_rng(0)
     AA = list("ACDEFGHIKLMNPQRSTVWY")
     fam = [f"CASSL{c}PGATNEKLFF" for c in "AGSTNDEQ"]     # 1 substitution apart

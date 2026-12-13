@@ -28,15 +28,14 @@ def test_no_duplicated_hamming():
     assert distance.levenshtein("kitten", "sitting") == 3
 
 
-@pytest.mark.parametrize("engine", ["arda-mapper", "seqtree", "vdjmatch"])
+@pytest.mark.parametrize("engine", ["arda-mapper", "seqtree"])
 def test_antigenomics_engines_are_base_dependencies(engine):
-    """A plain ``pip install vdjtools`` must ship all three antigenomics engines.
+    """A plain ``pip install vdjtools`` must ship the required antigenomics engines.
 
     Every capability vdjtools advertises is delegated to one of them and none has a fallback:
     arda → germline reference + model engine (mirpy depends on vdjtools *for* the germline);
     seqtree → fuzzy search / e-values (preprocess.correct, similarity overlap, TCRnet);
-    vdjmatch → overlap + TCRnet + metaclonotypes. If any regresses to an optional extra, a
-    plain install silently loses documented functionality with an ImportError.
+    A plain install must provide both packages.
     """
     from importlib.metadata import requires
 
@@ -46,6 +45,12 @@ def test_antigenomics_engines_are_base_dependencies(engine):
     # At least one requirement must be unconditional (no `extra == "..."` marker).
     assert any("extra ==" not in r for r in reqs), \
         f"{engine} is gated behind an extra, so a plain install loses its features: {reqs}"
+
+
+def test_vdjmatch_is_not_a_package_requirement():
+    from importlib.metadata import requires
+
+    assert not any(req.lower().startswith("vdjmatch") for req in requires("vdjtools") or [])
 
 
 def test_plain_install_exposes_the_germline_reference():

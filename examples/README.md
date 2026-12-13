@@ -147,7 +147,7 @@ min-incidence, and the significance threshold. It rediscovers known CMV clones
 (e.g. `CASSLAPGATNEKLFF` ↔ pp65 `NLVPMVATV` / HLA-A\*02:01) from raw repertoires.
 
 ```bash
-pip install -e ".[examples,overlap]"          # overlap = scikit-learn; vdjmatch is a base dependency
+pip install -e ".[examples,overlap]"          # overlap adds scikit-learn
 marimo edit examples/emerson_biomarker.py
 ```
 

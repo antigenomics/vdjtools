@@ -57,7 +57,7 @@ def _antigen_labels(matrix_path) -> pl.DataFrame:
 
 def _components(seqs: list[str], scope: str = "1,0,0,1") -> list[int]:
     """1-substitution connected-component id per input sequence (singletons = own id)."""
-    import vdjmatch.cluster as vc
+    from vdjtools.overlap import junction_pairs
 
     uniq = sorted(set(seqs))
     idx = {s: i for i, s in enumerate(uniq)}
@@ -69,7 +69,7 @@ def _components(seqs: list[str], scope: str = "1,0,0,1") -> list[int]:
             x = parent[x]
         return x
 
-    pairs = vc.overlap(uniq, scope=scope)
+    pairs = junction_pairs(uniq, scope=scope)
     for a, b in zip(pairs["a_idx"].to_list(), pairs["b_idx"].to_list()):
         ra, rb = find(a), find(b)
         if ra != rb:
@@ -117,7 +117,6 @@ def test_dcode_quadrants_and_pairing_invariants(hf):
 
 def test_dcode_tcrnet_clustering_purity(hf, capsys):
     """Antigen-driven CDR3 clustering: high purity; shuffled labels collapse normalized scores."""
-    pytest.importorskip("vdjmatch")
     pytest.importorskip("seqtree")
     all_contig, consensus, matrix_path = _fetch_all(hf)
 

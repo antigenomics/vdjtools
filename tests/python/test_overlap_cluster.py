@@ -80,7 +80,6 @@ def test_cluster_samples_mds_returns_2d():
 def test_pairwise_distances_fuzzy_scope_path():
     """The scope-driven fuzzy path (delegating to fuzzy_overlap_metrics) is exercised
     and rejects metrics other than F."""
-    pytest.importorskip("vdjmatch")
     dm = O.pairwise_distances(_toy_samples(), metric="F", scope="1,0,0,1")
     names = dm["sample"].to_list()
     M = dm.select(names).to_numpy()

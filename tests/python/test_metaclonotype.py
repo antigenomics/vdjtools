@@ -1,10 +1,9 @@
-"""Metaclonotype grouping (1mm) — needs vdjmatch ([overlap] extra); skips cleanly without."""
+"""Metaclonotype grouping (1mm) using seqtree."""
 from __future__ import annotations
 
 import polars as pl
 import pytest
 
-pytest.importorskip("vdjmatch")  # metaclonotypes delegates to vdjmatch.cluster.overlap
 
 from vdjtools.biomarker import fisher_association, metaclonotypes  # noqa: E402
 

@@ -1,19 +1,4 @@
-"""Fuzzy (edit-distance) sample overlap — delegated to vdjmatch/seqtree.
-
-Where :mod:`vdjtools.overlap.metrics` matches clonotypes *exactly*, this module
-matches CDR3s **within an edit-distance scope** (substitutions/indels), so a pair of
-repertoires that share only near-variants of a clonotype still register as
-overlapping. The fuzzy search itself is **not reimplemented here** — it is delegated
-to :func:`vdjmatch.cluster.overlap`, which runs on the native ``seqtree`` engine.
-These functions are thin polars wrappers that (a) collapse each sample to unique
-CDR3s, (b) hand the CDR3 lists to vdjmatch, and (c) join the matched pairs back to
-per-clonotype counts/frequencies.
-
-Matching is on the amino-acid CDR3 (``junction_aa``): vdjmatch runs on the ``"aa"``
-alphabet, so this module is aa-only. Scope syntax is vdjmatch's
-``"subs,ins,dels,total"`` (max substitutions, insertions, deletions, total edits);
-the default ``"1,0,0,1"`` is a single substitution.
-"""
+"""Edit-distance repertoire overlap using batched seqtree junction matching."""
 from __future__ import annotations
 
 from vdjtools.cores import kernel_threads
@@ -23,6 +8,7 @@ import polars as pl
 
 from ..io.schema import JUNCTION_AA
 from .metrics import _aggregate
+from ._junctions import junction_pairs
 
 
 def fuzzy_overlap(a: pl.DataFrame, b: pl.DataFrame, scope: str = "1,0,0,1",
@@ -31,13 +17,13 @@ def fuzzy_overlap(a: pl.DataFrame, b: pl.DataFrame, scope: str = "1,0,0,1",
 
     Both samples are collapsed to unique ``junction_aa`` values (counts summed,
     frequencies recomputed within each sample); the two CDR3 lists are handed to
-    :func:`vdjmatch.cluster.overlap`, and the returned within-scope pairs are joined
+    :func:`junction_pairs`, and the returned within-scope pairs are joined
     back to per-clonotype counts and frequencies.
 
     Args:
         a: First clonotype frame (canonical schema).
         b: Second clonotype frame.
-        scope: vdjmatch edit-distance scope ``"subs,ins,dels,total"`` (default one
+        scope: edit-distance scope ``"subs,ins,dels,total"`` (default one
             substitution).
         threads: Worker threads for the native search (``0`` = all cores).
 
@@ -46,14 +32,10 @@ def fuzzy_overlap(a: pl.DataFrame, b: pl.DataFrame, scope: str = "1,0,0,1",
         n_subs, score, count_a, freq_a, count_b, freq_b``. Empty (with that schema)
         when nothing matches.
 
-    Raises:
-        ImportError: If vdjmatch is not importable (it is a base dependency).
     """
-    import vdjmatch.cluster as cluster
-
     a_agg = _aggregate(a, [JUNCTION_AA], index=True)
     b_agg = _aggregate(b, [JUNCTION_AA], index=True)
-    pairs = cluster.overlap(a_agg[JUNCTION_AA].to_list(), b_agg[JUNCTION_AA].to_list(),
+    pairs = junction_pairs(a_agg[JUNCTION_AA].to_list(), b_agg[JUNCTION_AA].to_list(),
                             scope=scope, threads=kernel_threads(threads))
 
     out_schema = ["a_cdr3", "b_cdr3", "n_subs", "score",
@@ -89,14 +71,12 @@ def fuzzy_overlap_metrics(a: pl.DataFrame, b: pl.DataFrame, scope: str = "1,0,0,
     Args:
         a: First clonotype frame.
         b: Second clonotype frame.
-        scope: vdjmatch edit-distance scope (see :func:`fuzzy_overlap`).
+        scope: edit-distance scope (see :func:`fuzzy_overlap`).
         threads: Worker threads for the native search.
 
     Returns:
         Dict with keys ``pairs, frac_a_matched, frac_b_matched, fuzzy_F``.
 
-    Raises:
-        ImportError: If vdjmatch is not importable (it is a base dependency).
     """
     n_a = a.select(pl.col(JUNCTION_AA).n_unique()).item()
     n_b = b.select(pl.col(JUNCTION_AA).n_unique()).item()

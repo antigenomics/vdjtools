@@ -10,7 +10,7 @@ def test_read_adapter_d_controls(tmp_path, monkeypatch, map_d, map_dd, expected)
         calls.append(cmd)
         (tmp_path / "out.airr.tsv").write_text("sequence_id\tv_call\nq1\tTRBV1*01\n")
         return SimpleNamespace(returncode=0)
-    monkeypatch.setattr(data.subprocess, "run", run)
+    monkeypatch.setattr(data, "subprocess", SimpleNamespace(run=run))
     data.annotate_reads("raw.fq", out_dir=tmp_path, prefix="out", map_d=map_d, map_dd=map_dd)
     flags = [x for x in calls[0] if x in ("--no-map-d", "--no-map-dd")]
     assert flags == ([] if expected is None else [expected])

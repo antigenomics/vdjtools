@@ -22,7 +22,7 @@ extensions = [
 
 # The compiled _core ext is installed in the docs build env, so vdjtools imports; the
 # heavy parent deps (only imported by the model / overlap subpackages) are mocked.
-autodoc_mock_imports = ["arda", "vdjmatch", "seqtree"]
+autodoc_mock_imports = ["arda", "seqtree"]
 autodoc_typehints = "description"
 autodoc_member_order = "bysource"
 

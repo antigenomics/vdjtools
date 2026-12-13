@@ -203,7 +203,7 @@ Overlap and TCRnet
 ------------------
 
 :mod:`vdjtools.overlap` compares samples. Exact-pair overlap uses Polars; cohort distances also use SciPy sparse products. Fuzzy /
-similarity-aware overlap and TCRnet delegate to the base vdjmatch + seqtree dependencies.
+similarity-aware overlap and TCRnet delegate to seqtree.
 The ``[overlap]`` extra supplies scikit-learn for sample MDS:
 
 .. code-block:: python
@@ -379,7 +379,7 @@ The **match scope** is set by ``key`` (``(junction_aa,)`` / ``+v`` / ``+v+j``) a
    incidence-*estimation* trick, so the output stays a list of individual biomarker clonotypes.
    Non-``junction_aa`` key columns (V/J) must match exactly, so ``key=(junction_aa, v_call)``
    pins the germline half of the contact surface while the CDR3 varies by one residue. This is
-   the Vlasova-2026 operation, and it delegates the search to ``vdjmatch.cluster.overlap``.
+   the Vlasova-2026 operation, and it delegates the search to ``vdjtools.overlap.junction_pairs``.
 
 ``"1mm"``
    **Clustering** via :func:`~vdjtools.biomarker.metaclonotypes`: candidates are *merged* into

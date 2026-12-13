@@ -14,7 +14,7 @@ chain-multiplicity QC → resolve/pair → antigen-driven CDR3 clustering →
 pure for the antigen labels (and that a random relabelling collapses the scores).
 
 Data auto-downloads from ``isalgo/airr_benchmark`` (folder ``dcode/``) into the HuggingFace
-cache. Needs the ``[sc]`` and ``[overlap]`` extras (``scikit-learn``, ``vdjmatch``, ``seqtree``).
+cache. Install the ``[sc]`` and ``[overlap]`` extras for the single-cell examples.
 """
 
 import marimo
@@ -85,7 +85,7 @@ def _(FILE, REPO_ID, pl):
 
     def components(seqs, scope="1,0,0,1"):
         """1-substitution connected-component id per input CDR3 (singletons = own id)."""
-        import vdjmatch.cluster as vc
+        from vdjtools.overlap import junction_pairs
         uniq = sorted(set(seqs))
         idx = {s: i for i, s in enumerate(uniq)}
         parent = list(range(len(uniq)))
@@ -96,7 +96,7 @@ def _(FILE, REPO_ID, pl):
                 x = parent[x]
             return x
 
-        pairs = vc.overlap(uniq, scope=scope)
+        pairs = junction_pairs(uniq, scope=scope)
         for a, b in zip(pairs["a_idx"].to_list(), pairs["b_idx"].to_list()):
             ra, rb = find(a), find(b)
             if ra != rb:
@@ -231,7 +231,7 @@ def _(mo, real):
         and a shuffled labelling collapses the normalized scores, confirming the signal is
         real. The whole path is `vdjtools.sc`: `read_10x` → `chain_multiplicity` →
         `resolve_chains`/`pair_chains` → `cluster_eval`, with the 1-substitution graph from
-        `vdjmatch`. Paired receptors also export straight to the scverse world via
+        `seqtree`. Paired receptors also export straight to the scverse world via
         `vdjtools.sc.to_anndata`.
         """
     )

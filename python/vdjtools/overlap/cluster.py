@@ -18,6 +18,7 @@ used instead of the exact metric.
 """
 from __future__ import annotations
 
+from inspect import signature
 import math
 
 import numpy as np
@@ -145,7 +146,7 @@ def pairwise_distances(samples, metric: str = "F", key=DEFAULT_KEY,
             module docstring.
         key: Exact-match clonotype key (default CDR3 aa + V + J); ignored when
             ``scope`` is given.
-        scope: If set, use fuzzy overlap within this vdjmatch edit scope
+        scope: If set, use fuzzy overlap within this edit scope
             (``"subs,ins,dels,total"``) and the ``fuzzy_F`` similarity instead of the
             exact ``metric`` (only ``metric="F"`` is valid then).
         form: ``"matrix"`` for a wide frame (a ``sample`` column plus one column per
@@ -239,8 +240,13 @@ def cluster_samples(dist: pl.DataFrame, method: str = "mds", n_components: int =
             from sklearn.manifold import MDS
         except ImportError as exc:  # pragma: no cover - exercised only without sklearn
             raise ImportError(_SKLEARN_HINT) from exc
-        coords = MDS(n_components=n_components, dissimilarity="precomputed",
-                     random_state=0, normalized_stress="auto").fit_transform(mat)
+        params = signature(MDS).parameters
+        if "metric_mds" in params:
+            options = {"metric": "precomputed", "init": "random"}
+        else:
+            options = {"dissimilarity": "precomputed"}
+        coords = MDS(n_components=n_components, n_init=4, random_state=0,
+                     normalized_stress="auto", **options).fit_transform(mat)
         out = pl.DataFrame({"sample": names} | {
             f"mds{k + 1}": coords[:, k].tolist() for k in range(n_components)
         })
