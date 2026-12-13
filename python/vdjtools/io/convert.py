@@ -399,7 +399,7 @@ def read_migec(path: str | os.PathLike, n_rows: int | None = None) -> pl.DataFra
 
 def mitcr_junction_expressions(columns: list[str], *, collapse: bool = False) -> list[pl.Expr]:
     """Build junction and V/J expressions for one MiTCR/tcR frame or batch."""
-    names = _lower_map(columns)
+    names = {column.lower().lstrip("#"): column for column in columns}
     aa = _pick(names, "cdr3.amino.acid.sequence")
     v = _pick(names, "v.gene", "bestvgene")
     j = _pick(names, "j.gene", "bestjgene")
