@@ -483,3 +483,21 @@ def test_candidates_refuse_a_table_with_no_junction(clonal, tmp_path):
                                  str(tmp_path / "cand")])
     assert result.exit_code != 0
     assert "junction" in result.output or "junction" in str(result.exception)
+
+
+def test_omega_fits_a_codon_model_per_region(clonal, tmp_path):
+    out = tmp_path / "omega.tsv"
+    run("lineage", "omega", str(clonal), "-o", str(out), "--partition", "fwr_cdr")
+    frame = pl.read_csv(out, separator="\t")
+    assert set(frame["partition"]) <= {"fwr", "cdr"}
+    assert frame["estimator"].unique().to_list() == ["codon_ml"]
+    assert frame["omega"].null_count() == 0
+    assert (frame["n_branches"] > 0).all()
+    # Without --interval the bounds are holes, never zeros.
+    assert frame["omega_lower"].null_count() == frame.height
+
+
+def test_omega_needs_clonal_families(airr, tmp_path):
+    result = runner.invoke(app, ["lineage", "omega", str(airr)])
+    assert result.exit_code != 0
+    assert "clone_id" in result.output

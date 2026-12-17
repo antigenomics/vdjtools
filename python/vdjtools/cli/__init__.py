@@ -2063,6 +2063,49 @@ def lineage_selection(
     _write(selection(tables, model=model, by=keys), out)
 
 
+@lineage_app.command("omega")
+def lineage_omega(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns and clone_id."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    partition: str = typer.Option("region", help="One omega per IMGT region, per `fwr_cdr`, or "
+                                                 "a `single` omega for the whole V region."),
+    targeting: Optional[Path] = typer.Option(
+        None, help="Mutability TSV from `lineage targeting`, fitted on a SEPARATE panel. It "
+                   "scales each codon's substitution rate, so omega measures selection rather "
+                   "than where hypermutation aims."),
+    interval: bool = typer.Option(False, "--interval", help="Profile-likelihood bounds. Each "
+                                                            "bound is about ten more full "
+                                                            "fits, so this is off by default."),
+    confidence: float = typer.Option(0.95, help="Interval level: 0.90, 0.95 or 0.99."),
+    method: str = typer.Option("mst", help="Tree topology. `nj` adds unobserved ancestors, "
+                                           "which the likelihood integrates over."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Selection as omega (dN/dS) under a maximum-likelihood codon substitution model."""
+    from vdjtools.lineage import codon_selection, family_trees, load_targeting
+    df = _read_airr_flat(path, n_rows)
+    if clone_column not in df.columns:
+        raise typer.BadParameter(
+            f"no {clone_column!r} column: omega is estimated over clonal families. Assign them "
+            "with `vdjtools lineage families` first.")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    model = load_targeting(str(targeting)) if targeting else None
+    if model is None:
+        _info("no targeting model given: every codon site runs at the same rate, so omega "
+              "carries where hypermutation aims as well as what selection kept.")
+    _info(f"{len(trees)} trees; fitting branch lengths and one omega per {partition}")
+    table = codon_selection(list(trees.values()), partition=partition, model=model,
+                            interval=interval, confidence=confidence)
+    for row in table.iter_rows(named=True):
+        _info(f"  {row['partition']}: omega {row['omega']:.4f} "
+              f"on {row['n_codon_sites']} codon sites")
+    _write(table, out)
+
+
 @lineage_app.command("families")
 def lineage_families(
     path: Path = typer.Argument(..., help="AIRR table with junction_nt, v_call, j_call."),

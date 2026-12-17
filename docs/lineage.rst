@@ -211,6 +211,58 @@ is given, not a likelihood estimate of a substitution rate — and it needs clon
 ``--on branch`` refuses an input without a ``clone_id`` column rather than inventing one.
 
 
+.. _lineage-omega:
+
+Selection as omega, under a codon substitution model
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``sigma`` above is a count. :func:`~vdjtools.lineage.codon_selection` answers the same question
+through a **process**: a continuous-time Markov chain over the 61 sense codons, run along the
+tree, with the branch lengths estimated by maximum likelihood and one ``omega`` — the ratio of
+non-synonymous to synonymous substitution rate — per region.
+
+.. code-block:: python
+
+   from vdjtools.lineage import codon_selection, family_trees, load_targeting
+
+   trees = family_trees(df, method="mst", min_size=2)
+   codon_selection(list(trees.values()), partition="region",
+                   model=load_targeting("panel.mutability.tsv"), n_jobs=0)
+
+The no-selection point is **1**, not the 0 of ``sigma``. Everything is implemented here —
+there is no external phylogenetics backend, nothing is shelled out to and nothing is vendored,
+so a plain ``pip install vdjtools`` delivers it like every other advertised capability.
+
+What the chain assumes, stated once rather than scattered through the code:
+
+* **The germline is the root and its state is known.** No stationary distribution is imposed
+  there: a clonal family is a few rounds of hypermutation away from a sequence we have, and
+  running the chain to equilibrium at its root would claim more than the data supports.
+* **An inferred node is integrated over, never conditioned on.** ``method="nj"`` adds
+  unobserved ancestors; their reconstructed sequences are not read at all, because treating a
+  parsimony reconstruction as data would put a parsimony answer inside a likelihood.
+* **A targeting model scales each codon's rate.** That is one scalar per codon, so the three
+  positions of a codon share it — the positional asymmetry a 5-mer model also carries is *not*
+  modelled, and since synonymous changes concentrate at third positions this is the
+  approximation most likely to move ``omega``.
+* **A site is dropped for a family** when the germline codon cannot be read or when any
+  observed node carries a stop codon, which the 61-state chain has no state for.
+  ``n_sites_dropped`` reports how many; a codon merely containing an ambiguity is *missing at
+  that node*, not dropped.
+
+``--interval`` adds profile-likelihood bounds: the value at which twice the log-likelihood drop
+from the maximum reaches the chi-square quantile on one degree of freedom, with kappa, the other
+omegas and every branch length re-optimised at each trial value. A side that never drops far
+enough returns ``null`` rather than the search limit — a bound that was not found is not a bound.
+
+**What it costs, and why it is a knob rather than a default.** The fit is a nested optimisation:
+every trial ``(kappa, omega…)`` re-estimates every branch length of every family. ``n_jobs`` is
+**worker processes**, not kernel threads, and splits the families; the answer is identical at
+every setting, only the wall time changes. There is no serial fallback — a pool that cannot
+start raises, because one that quietly runs serially is indistinguishable from a slow one.
+
+
+
 Clonal families
 ---------------
 

@@ -367,6 +367,17 @@ hypermutation rather than one clonotype.
        acted on. Branch counting needs a ``clone_id`` column and takes ``--method``,
        ``--min-size`` and ``--clone-column``; on 34 published families it removed 80 % of the
        apparent observations and widened the intervals about twofold.
+   * - ``omega``
+     - Selection as omega (dN/dS) under a maximum-likelihood codon substitution model: a
+       continuous-time chain over the 61 sense codons, with branch lengths estimated from the
+       family and the germline pinned at the root. ``--partition`` is ``region`` (one omega per
+       IMGT region), ``fwr_cdr`` or ``single``. ``--targeting`` supplies a mutability table
+       fitted on a **separate** panel, which scales each codon's rate so that omega measures
+       what selection kept rather than where hypermutation aimed. ``--interval`` adds
+       profile-likelihood bounds and costs about ten more full fits per bound, which is why it
+       is off by default; ``--confidence`` picks 0.90, 0.95 or 0.99. ``--method``,
+       ``--min-size`` and ``--clone-column`` are as in ``trees``. The no-selection point is
+       **1**, not the 0 of ``selection``'s ``sigma``.
    * - ``families``
      - Clonal families by bucket-and-threshold single linkage. ``--threshold`` is a fraction
        of junction length; ``--bucket-by`` sets the bucket columns (junction length is always
@@ -447,6 +458,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage spectrum  clones.tsv --bins 20 --per-clone --events ev.tsv -o sfs.tsv
    vdjtools lineage export    clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
    vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
+   vdjtools lineage omega clones.tsv -o omega.tsv --targeting panel.mutability.tsv
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell

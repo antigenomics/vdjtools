@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from .aqp import (AA_ALPHABET, CANDIDATE_SOURCES, CONTRACT_COLUMNS, JUNCTION_START,
                   REGION_IDS, candidates, discriminating_residues)
+from .codon import (CodonFit, codon_rate_matrix, codon_selection, fit_codon_model,
+                    omega_interval, sense_codons)
 from .compartment import (OCCUPANCY_STATUS, PERSISTENCE_STATUS,
                           compartment_summary, persistence)
 from .export import (PALETTE, STATE_SOURCES, UNKNOWN_COLOUR, collapse_subtrees, edge_table,
@@ -57,4 +59,7 @@ __all__ = ["branch_profile",
            "PERSISTENCE_STATUS",
            "read_lineage", "genotype_candidates", "apply_genotype_mask",
            "alignment_report", "REQUIRED_COLUMNS", "GENOTYPE_FREQUENCY",
-           "GENOTYPE_MIN_OBSERVATIONS"]
+           "GENOTYPE_MIN_OBSERVATIONS",
+           "fit_codon_model", "codon_selection", "omega_interval", "CodonFit",
+           "codon_rate_matrix", "sense_codons",
+]
