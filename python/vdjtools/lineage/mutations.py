@@ -41,14 +41,26 @@ from .schema import GAP_CHARACTERS, UNAMBIGUOUS
 #: boundaries FR1 1-26, CDR1 27-38, FR2 39-55, CDR2 56-65, FR3 66-104, so a region break always
 #: falls on a codon break and a codon is never split between two regions.
 #:
+#: **Verified against shazam's ``IMGT_V_BY_REGIONS`` on 2026-12-17: all 312 positions agree.**
+#: That object reports ``seqLength = 312`` and carries only fwr1/cdr1/fwr2/cdr2/fwr3 -- the V
+#: region definition **stops at 312 and has no CDR3**, and an earlier draft of this constant
+#: wrongly extended it to 351. CDR3 is not part of a V-region mask: a V alignment that reaches
+#: past 312 is reaching into the junction, which is a different object with a different germline
+#: question, and shazam keeps it in a separate ``IMGT_VDJ_BY_REGIONS`` of variable length.
+#: Re-verify with the recipe in SOURCES.md; nothing from shazam is vendored here (it is AGPL-3
+#: and this is GPL-3.0), so this constant is ours and the test pins it.
+#:
 #: WARNING: this is the convention, not a measurement of the input. It is only correct for an
 #: IMGT-gapped alignment. An ungapped aligner's coordinates are its own and this map does not
 #: apply to them -- pass ``regions=None`` and every position is reported as region ``"unknown"``
-#: rather than mislabelled. Pin against shazam's ``IMGT_V_BY_REGIONS`` before relying on it.
+#: rather than mislabelled.
 IMGT_V_REGIONS: tuple[tuple[str, int, int], ...] = (
     ("fwr1", 1, 78), ("cdr1", 79, 114), ("fwr2", 115, 165),
-    ("cdr2", 166, 195), ("fwr3", 196, 312), ("cdr3", 313, 351),
+    ("cdr2", 166, 195), ("fwr3", 196, 312),
 )
+
+#: Nucleotide length of the IMGT-numbered V region. Past this an alignment is in the junction.
+IMGT_V_LENGTH = 312
 
 _CODE = np.full(256, 255, dtype=np.uint8)
 for _i, _b in enumerate(b"ACGT"):

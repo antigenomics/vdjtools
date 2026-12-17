@@ -13,7 +13,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from vdjtools.lineage.profile import (IMGT_V_REGIONS, profile, profile_summary, region_map)
+from vdjtools.lineage.mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile,
+                                      profile_summary, region_map)
 
 GERMLINE = "ATGGCCTTT"          # Met Ala Phe
 
@@ -101,17 +102,36 @@ def test_context_is_null_when_the_window_holds_an_ambiguous_germline_base():
     assert t["mutations"].row(0, named=True)["context_5mer"] is None
 
 
+#: The region extents read out of shazam's ``IMGT_V_BY_REGIONS`` on 2026-12-17 (seqLength 312).
+#: Transcribed here as literals rather than shipped as a fixture: shazam is AGPL-3 and vdjtools
+#: is GPL-3.0, so nothing of theirs is vendored. SOURCES.md records how to re-derive these.
+SHAZAM_V_EXTENTS = (("fwr1", 1, 78), ("cdr1", 79, 114), ("fwr2", 115, 165),
+                    ("cdr2", 166, 195), ("fwr3", 196, 312))
+
+
 @pytest.mark.parametrize("position,region", [
     (1, "fwr1"), (78, "fwr1"), (79, "cdr1"), (114, "cdr1"), (115, "fwr2"), (165, "fwr2"),
-    (166, "cdr2"), (195, "cdr2"), (196, "fwr3"), (312, "fwr3"), (313, "cdr3"), (351, "cdr3"),
+    (166, "cdr2"), (195, "cdr2"), (196, "fwr3"), (312, "fwr3"),
 ])
 def test_imgt_region_boundaries_fall_where_the_numbering_says(position, region):
-    assert region_map(351, IMGT_V_REGIONS)[position - 1] == region
+    assert region_map(312, IMGT_V_REGIONS)[position - 1] == region
 
 
-def test_positions_past_the_last_region_are_unknown_not_folded_into_fwr3():
-    # An alignment longer than the V region is reaching into the junction; calling that fwr3
-    # would put junctional nucleotides into a framework denominator.
+def test_our_region_map_reproduces_shazam_position_for_position():
+    # All 312 positions were compared against the real object on 2026-12-17 and agreed. This
+    # test pins the agreement so a later edit to the constant cannot drift away from it.
+    assert IMGT_V_REGIONS == SHAZAM_V_EXTENTS
+    assert IMGT_V_LENGTH == 312
+    ours = region_map(312, IMGT_V_REGIONS)
+    for name, start, end in SHAZAM_V_EXTENTS:
+        assert set(ours[start - 1:end]) == {name}
+
+
+def test_the_v_region_mask_has_no_cdr3():
+    # shazam's V definition stops at 312. A V alignment running past it is in the junction, and
+    # labelling that cdr3 inside a V mask puts junctional nucleotides in a framework denominator.
+    assert all(name != "cdr3" for name, _, _ in IMGT_V_REGIONS)
+    assert region_map(360, IMGT_V_REGIONS)[312] == "unknown"
     assert region_map(360, IMGT_V_REGIONS)[359] == "unknown"
 
 
