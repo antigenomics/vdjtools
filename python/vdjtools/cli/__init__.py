@@ -1952,6 +1952,25 @@ def _read_airr_flat(path: Path, n_rows: Optional[int]) -> pl.DataFrame:
     return pl.read_csv(path, separator="\t", infer_schema_length=0, n_rows=n_rows)
 
 
+def _lineage_tables(df, *, on: str, method: str, min_size: int, clone_column: str,
+                    max_position=None):
+    """Mutation/opportunity tables counted per sequence or per tree branch."""
+    from vdjtools.lineage import branch_profile, family_trees, profile
+    if on == "sequence":
+        return profile(df, max_position=max_position)
+    if on != "branch":
+        raise typer.BadParameter("--on must be 'sequence' or 'branch'")
+    if clone_column not in df.columns:
+        raise typer.BadParameter(
+            f"--on branch needs clonal families: no {clone_column!r} column. Assign them with "
+            "`vdjtools lineage families` first.")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    _info(f"{len(trees)} trees; counting each substitution once, on the branch it arose on")
+    return branch_profile(trees, max_position=max_position)
+
+
 @lineage_app.command("profile")
 def lineage_profile(
     path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
@@ -1960,11 +1979,19 @@ def lineage_profile(
                                             "mutation."),
     max_position: Optional[int] = typer.Option(None, help="Truncate at this alignment position; "
                                                           "312 is the end of the IMGT V region."),
+    on: str = typer.Option("sequence", help="`sequence` counts a mutation once per carrier; "
+                                            "`branch` counts it once where it arose, against "
+                                            "the ancestor it acted on. Branch needs clone_id."),
+    method: str = typer.Option("mst", help="Tree topology, when --on branch."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this, when --on branch."),
+    clone_column: str = typer.Option("clone_id"),
     n_rows: Optional[int] = typer.Option(None, help="Read only the first N rows."),
 ) -> None:
     """Per-position SHM profile: mutations, callable opportunities, R/S classification."""
-    from vdjtools.lineage import profile, profile_summary
-    tables = profile(_read_airr_flat(path, n_rows), max_position=max_position)
+    from vdjtools.lineage import profile_summary
+    tables = _lineage_tables(_read_airr_flat(path, n_rows), on=on, method=method,
+                             min_size=min_size, clone_column=clone_column,
+                             max_position=max_position)
     _write(profile_summary(tables) if summary else tables["mutations"], out)
 
 
@@ -2015,16 +2042,25 @@ def lineage_selection(
                    "signal -- see the docs."),
     by: str = typer.Option("region", help="Comma-separated grouping columns, or '' for the "
                                           "whole table."),
+    on: str = typer.Option("sequence", help="`sequence` counts a mutation once per carrier, "
+                                            "which counts one early event again in every "
+                                            "descendant; `branch` counts it once where it "
+                                            "arose. Branch needs clone_id."),
+    method: str = typer.Option("mst", help="Tree topology, when --on branch."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this, when --on branch."),
+    clone_column: str = typer.Option("clone_id"),
     n_rows: Optional[int] = typer.Option(None),
 ) -> None:
     """Selection strength as log odds of replacement against the targeting expectation."""
-    from vdjtools.lineage import load_targeting, profile, selection
+    from vdjtools.lineage import load_targeting, selection
     model = load_targeting(str(targeting)) if targeting else None
     keys = tuple(k for k in by.split(",") if k)
     if model is None:
         _info("no targeting model given: the expectation is flat and every region will look "
               "purifying. Fit one with `vdjtools lineage targeting` on a separate panel.")
-    _write(selection(profile(_read_airr_flat(path, n_rows)), model=model, by=keys), out)
+    tables = _lineage_tables(_read_airr_flat(path, n_rows), on=on, method=method,
+                             min_size=min_size, clone_column=clone_column)
+    _write(selection(tables, model=model, by=keys), out)
 
 
 @lineage_app.command("families")

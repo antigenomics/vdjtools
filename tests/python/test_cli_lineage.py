@@ -389,3 +389,32 @@ def test_export_names_an_unknown_clone(clonal, tmp_path):
     result = runner.invoke(app, ["lineage", "export", str(clonal), "-o",
                                  str(tmp_path / "e"), "--clone", "nosuch"])
     assert result.exit_code != 0
+
+
+def test_selection_on_branches_counts_each_event_once(clonal, tmp_path):
+    per_seq, per_branch = tmp_path / "s.tsv", tmp_path / "b.tsv"
+    run("lineage", "selection", str(clonal), "-o", str(per_seq))
+    run("lineage", "selection", str(clonal), "-o", str(per_branch), "--on", "branch")
+    seq, branch = read(per_seq), read(per_branch)
+    totals = [t.select(pl.col("observed_r").cast(pl.Int64).sum()
+                       + pl.col("observed_s").cast(pl.Int64).sum()).item()
+               for t in (seq, branch)]
+    assert totals[1] <= totals[0]        # an inherited mutation stops being counted twice
+    assert set(seq.columns) == set(branch.columns)
+
+
+def test_profile_on_branches_needs_clonal_families(tmp_path):
+    path = tmp_path / "noclone.tsv"
+    read_frame = pl.DataFrame({
+        "sequence_id": ["a", "b"],
+        "sequence_alignment": ["ACGTTGCAAC", "ACGTTGCAAG"],
+        "germline_alignment": ["ACGTTGCAAC", "ACGTTGCAAC"]})
+    read_frame.write_csv(path, separator="\t")
+    result = runner.invoke(app, ["lineage", "profile", str(path), "--on", "branch"])
+    assert result.exit_code != 0
+    assert "lineage families" in result.output
+
+
+def test_an_unknown_counting_unit_is_refused(clonal, tmp_path):
+    result = runner.invoke(app, ["lineage", "selection", str(clonal), "--on", "codon"])
+    assert result.exit_code != 0

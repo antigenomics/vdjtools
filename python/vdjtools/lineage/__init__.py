@@ -19,7 +19,8 @@ from .export import (PALETTE, STATE_SOURCES, UNKNOWN_COLOUR, collapse_subtrees, 
                      membership, node_annotations, node_table, render, to_graphviz)
 from .families import (AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHOLD, auto_threshold,
                        clonal_families, distance_to_nearest, gene_of, mutation_frequency)
-from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
+from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, branch_profile, profile,
+                        profile_summary, region_map)
 from .read import (GENOTYPE_FREQUENCY, GENOTYPE_MIN_OBSERVATIONS, REQUIRED_COLUMNS,
                    alignment_report, apply_genotype_mask, genotype_candidates,
                    read_lineage)
@@ -33,7 +34,8 @@ from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_posi
                     family_trees, from_newick, lineage_tree, node_labels, node_observations,
                     switch_count, to_dot, to_newick)
 
-__all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
+__all__ = ["branch_profile",
+    "profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",
            "TargetingModel", "fit_targeting", "load_targeting", "targeting_weights",
            "motif_enrichment", "motif_contexts", "MOTIFS",
