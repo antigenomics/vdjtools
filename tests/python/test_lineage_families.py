@@ -170,3 +170,74 @@ def test_raw_distances_are_counts_not_fractions():
     out = distance_to_nearest(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
                                      ("b", near, "IGHV1-2*01", "IGHJ4*02")]), normalise=False)
     assert set(out["distance_to_nearest"].to_list()) == {1.0}
+
+
+# ------------------------------------------------------- automatic threshold
+
+def _mutated(germ, *positions):
+    s = list(germ)
+    for p in positions:
+        s[p] = "T" if germ[p] != "T" else "A"
+    return "".join(s)
+
+
+def _frame_at(mu_positions, n=12):
+    """n sequences each carrying `mu_positions` mutations over a 300 nt alignment."""
+    germ = "ACGTACGTAC" * 30
+    rows = []
+    for i in range(n):
+        rows.append({"sequence_id": f"s{i}",
+                     "sequence_alignment": _mutated(germ, *range(mu_positions)),
+                     "germline_alignment": germ,
+                     "junction_nt": "TGTGCGAGAGGG", "v_call": "IGHV1-2*01",
+                     "j_call": "IGHJ4*02"})
+    return pl.DataFrame(rows)
+
+
+def test_the_measured_frequency_is_pooled_over_callable_positions():
+    from vdjtools.lineage import mutation_frequency
+    df = _frame_at(30)                      # 30 of 300 positions
+    assert mutation_frequency(df) == pytest.approx(0.10, abs=0.01)
+
+
+def test_no_alignment_columns_means_no_measurement():
+    from vdjtools.lineage import mutation_frequency
+    assert mutation_frequency(pl.DataFrame({"sequence_id": ["a"], "junction_nt": ["TGT"]})) is None
+
+
+def test_the_auto_threshold_is_the_frequency_plus_the_offset():
+    from vdjtools.lineage import AUTO_OFFSET, auto_threshold, mutation_frequency
+    df = _frame_at(30)
+    assert auto_threshold(df) == pytest.approx(mutation_frequency(df) + AUTO_OFFSET)
+
+
+def test_auto_scales_with_the_divergence_it_measures():
+    from vdjtools.lineage import auto_threshold
+    assert auto_threshold(_frame_at(60)) > auto_threshold(_frame_at(6))
+
+
+def test_auto_is_clamped_to_the_span_it_was_calibrated_on():
+    from vdjtools.lineage import AUTO_BOUNDS, auto_threshold
+    lo, hi = AUTO_BOUNDS
+    assert auto_threshold(_frame_at(0)) >= lo
+    assert auto_threshold(_frame_at(290)) <= hi
+
+
+def test_auto_refuses_rather_than_falling_back_to_a_fixed_threshold():
+    # An automatic threshold that quietly falls back reports a number it did not measure,
+    # under a name that says it did.
+    from vdjtools.lineage import auto_threshold
+    with pytest.raises(ValueError, match="sequence_alignment"):
+        auto_threshold(pl.DataFrame({"sequence_id": ["a"], "junction_nt": ["TGT"]}))
+
+
+def test_clonal_families_takes_auto_and_records_what_it_applied():
+    df = _frame_at(30)
+    got = clonal_families(df, threshold="auto")
+    assert "clone_id" in got.columns
+    assert got["junction_threshold"].max() >= 1
+
+
+def test_an_unknown_threshold_string_is_refused():
+    with pytest.raises(ValueError, match="fraction or 'auto'"):
+        clonal_families(_frame_at(30), threshold="valley")

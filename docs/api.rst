@@ -617,6 +617,16 @@ Clonal family inference by bucket-and-threshold single linkage.
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.read``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Lossless ingest and the germline-genotype gate.
+
+.. automodule:: vdjtools.lineage.read
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.trees``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 

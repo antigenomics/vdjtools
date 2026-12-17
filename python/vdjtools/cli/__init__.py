@@ -2031,8 +2031,11 @@ def lineage_selection(
 def lineage_families(
     path: Path = typer.Argument(..., help="AIRR table with junction_nt, v_call, j_call."),
     out: Optional[Path] = typer.Option(None, "--out", "-o"),
-    threshold: float = typer.Option(0.15, help="Junction distance as a FRACTION of junction "
-                                               "length. Choose it from `lineage distances`."),
+    threshold: str = typer.Option("0.15", help="Junction distance as a FRACTION of junction "
+                                               "length, or 'auto' to scale it with the "
+                                               "measured mutation frequency (needs alignment "
+                                               "columns). Choose a fixed one from "
+                                               "`lineage distances`."),
     bucket_by: str = typer.Option("v_call,j_call", help="Comma-separated bucket columns; "
                                                         "junction length is always added."),
     distances: bool = typer.Option(False, "--distances", help="Emit nearest-neighbour distances "
@@ -2045,7 +2048,7 @@ def lineage_families(
     n_rows: Optional[int] = typer.Option(None),
 ) -> None:
     """Assign clonal families by bucket-and-threshold single linkage."""
-    from vdjtools.lineage import clonal_families, distance_to_nearest
+    from vdjtools.lineage import clonal_families, distance_to_nearest, mutation_frequency
     df = _read_airr_flat(path, n_rows)
     buckets = tuple(b for b in bucket_by.split(",") if b)
     if distances:
@@ -2054,7 +2057,12 @@ def lineage_families(
             [c for c in ("sequence_id", "v_call", "j_call", "distance_to_nearest")
              if c in res.columns]), out)
         return
-    res = clonal_families(df, threshold=threshold, bucket_by=buckets, max_bucket=max_bucket)
+    thr = "auto" if threshold.strip().lower() == "auto" else float(threshold)
+    res = clonal_families(df, threshold=thr, bucket_by=buckets, max_bucket=max_bucket)
+    if thr == "auto":
+        _info(f"auto threshold {res['junction_threshold'].max()} substitutions at the "
+              f"longest junction; measured mutation frequency "
+              f"{mutation_frequency(df):.4f}")
     _info(f"{res['clone_id'].n_unique()} families over {res.height} sequences "
           f"(largest {res['clone_size'].max()})")
     if not full:
@@ -2138,3 +2146,45 @@ def lineage_switches(
     _write(pl.concat(frames) if frames else pl.DataFrame(
         schema={"clone_id": pl.String, "n_switches": pl.Int64, "n_labelled": pl.Int64,
                 "n_nodes": pl.Int64, "n_states": pl.Int64}), out)
+
+
+@lineage_app.command("genotype")
+def lineage_genotype(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns and gene calls."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Candidate positions."),
+    allele_column: str = typer.Option("v_call", "--allele", help="Call to group by."),
+    subject: Optional[str] = typer.Option(None, help="Subject column. A polymorphism belongs "
+                                                     "to a person, so pooling subjects dilutes "
+                                                     "a real difference."),
+    clone_column: Optional[str] = typer.Option(None, "--clone", help="Count each clone once. "
+                                                                    "Without it one expanded "
+                                                                    "clone can manufacture "
+                                                                    "candidates."),
+    min_observations: int = typer.Option(10, help="Floor on independent observations."),
+    min_frequency: float = typer.Option(0.5, help="Share of observations carrying the mutation."),
+    report: bool = typer.Option(False, "--report",
+                                help="Print the alignment report before gating."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Find positions that look like a germline allele difference rather than hypermutation.
+
+    An SHM profile is only as good as the germline it was called against: an allele the
+    reference lacks makes every sequence using it score a mutation at every differing position,
+    which is a fully populated and entirely plausible profile of the wrong thing.
+    """
+    from vdjtools.lineage import alignment_report, genotype_candidates, profile, read_lineage
+    df = read_lineage(path, n_rows=n_rows)
+    if df.lineage_dropped:
+        _info(f"dropped {df.lineage_dropped} rows with no usable alignment")
+    if report:
+        _info(alignment_report(df).to_dicts()[0])
+    if clone_column is None:
+        _info("NOTE: counting sequences, not clones. Members of one clone share mutations by "
+              "descent, so an expanded clone can look like a germline difference. Pass --clone "
+              "if the table has a clone column.")
+    got = genotype_candidates(profile(df), calls=df, allele_column=allele_column,
+                              subject_column=subject, clone_column=clone_column,
+                              min_observations=min_observations, min_frequency=min_frequency)
+    _info(f"{got.height} candidate germline positions "
+          f"over {df[allele_column].n_unique() if allele_column in df.columns else 0} alleles")
+    _write(got, out)
