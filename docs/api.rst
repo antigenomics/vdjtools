@@ -657,6 +657,16 @@ Antibody candidates for proteomic identification, and the residues that separate
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.codon``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selection as omega (dN/dS) under a maximum-likelihood codon substitution model.
+
+.. automodule:: vdjtools.lineage.codon
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.spectrum``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

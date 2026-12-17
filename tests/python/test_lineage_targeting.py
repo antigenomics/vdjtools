@@ -5,7 +5,8 @@ import polars as pl
 import pytest
 
 from vdjtools.lineage.mutations import KMER, profile
-from vdjtools.lineage.targeting import (MOTIFS, TargetingModel, fit_targeting, motif_contexts,
+from vdjtools.lineage.targeting import (MOTIFS, TargetingModel, fit_targeting,
+                                        load_targeting, motif_contexts,
                                         motif_enrichment, targeting_weights)
 
 
@@ -218,3 +219,17 @@ def test_the_weight_is_not_applied_when_every_substitution_counts():
     b = fit_targeting(t, synonymous_only=False, weight_denominator=False)
     assert a.mutability["n_opportunities"].sum() == b.mutability["n_opportunities"].sum()
     assert a.source == "fitted:all-mutations"
+
+
+def test_a_published_table_marking_missing_contexts_na_reads_as_null(tmp_path):
+    """Published 5-mer tables write an unobservable context as ``NA``.
+
+    Mutability is already a nullable column -- null means nothing was observable there -- so NA
+    is that value, not a parse failure. Before this, polars failed the whole read on the first
+    one, which made the canonical published model unloadable.
+    """
+    path = tmp_path / "mut.tsv"
+    path.write_text("context_5mer\tmutability\nAAAAA\t0.0018\nAAAAC\tNA\nAAAAG\t0.0021\n")
+    model = load_targeting(str(path), name="published")
+    assert model.mutability["mutability"].null_count() == 1
+    assert model.weights() == {"AAAAA": pytest.approx(0.0018), "AAAAG": pytest.approx(0.0021)}

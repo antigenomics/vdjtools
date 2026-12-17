@@ -238,8 +238,12 @@ def load_targeting(mutability_path: str, substitution_path: str | None = None, *
     Expects ``context_5mer``/``mutability`` and, optionally, ``context_5mer``/``to_base``/
     ``probability``. The caller converts whatever the other package stores into that shape; this
     reads a table, it does not know any other package's file format.
+
+    ``NA`` and ``NaN`` read as a **null** mutability, which is what the column already means --
+    a context nothing was observable in. Published 5-mer tables write their N-containing
+    contexts that way, and polars otherwise fails the whole read on the first one.
     """
-    mu = pl.read_csv(mutability_path, separator="\t")
+    mu = pl.read_csv(mutability_path, separator="\t", null_values=["NA", "NaN", "nan"])
     if "context_5mer" not in mu.columns or "mutability" not in mu.columns:
         raise ValueError("mutability TSV needs 'context_5mer' and 'mutability' columns, got "
                          f"{mu.columns}")
