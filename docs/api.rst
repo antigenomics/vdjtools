@@ -637,6 +637,16 @@ Germline-rooted trees, parsimony ancestral reconstruction, switch counting, Newi
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.spectrum``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Family-resolved site frequency spectra, branch-event counts and frequency binning.
+
+.. automodule:: vdjtools.lineage.spectrum
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.compartment``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
