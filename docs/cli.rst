@@ -326,6 +326,143 @@ Subcommands for building, fitting, auditing and comparing models. Full walkthrou
    vdjtools model compare TRB:olga-legacy TRB:isalgo --by gene --dot diff.pdf
    vdjtools model loglik seqs.tsv TRB:isalgo
 
+B-cell lineage
+--------------
+
+``lineage`` -- five subcommands
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Somatic hypermutation, targeting, selection and clonal families; see :doc:`lineage` for the
+methods and what each number does and does not mean. Every command reads an AIRR table
+**directly**, without the clonotype collapsing :func:`vdjtools.io.read` applies, because two
+sequences sharing a junction but differing in V-region mutations are two observations of
+hypermutation rather than one clonotype.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Subcommand
+     - What it does
+   * - ``profile``
+     - Per-sequence SHM summary. ``--no-summary`` emits one row per mutation instead;
+       ``--max-position`` truncates the alignment (312 ends the IMGT V region). ``--on branch``
+       counts each substitution once on the tree edge it arose on instead of once per
+       carrier.
+   * - ``motifs``
+     - Hotspot and coldspot motif enrichment against a flat positional expectation.
+       ``--synonymous-only`` restricts to silent mutations (``--no-synonymous-only``, the
+       default, counts them all).
+   * - ``targeting``
+     - Fit a 5-mer mutability model. ``--substitution-out`` additionally writes the
+       substitution profile. ``--synonymous-only`` / ``--no-synonymous-only`` choose the
+       numerator; ``--weight-denominator`` / ``--no-weight-denominator`` choose the
+       denominator, the latter reproducing the unweighted published estimator.
+   * - ``selection``
+     - Log odds of replacement against the targeting expectation. ``--targeting`` supplies a
+       mutability table fitted on a **separate** panel; ``--by`` is a comma-separated grouping
+       (empty means the whole table). ``--on`` chooses what counts as an
+       observation: ``sequence`` (default) counts a mutation once per carrier, ``branch``
+       counts it once on the tree edge it arose on and classifies it against the ancestor it
+       acted on. Branch counting needs a ``clone_id`` column and takes ``--method``,
+       ``--min-size`` and ``--clone-column``; on 34 published families it removed 80 % of the
+       apparent observations and widened the intervals about twofold.
+   * - ``omega``
+     - Selection as omega (dN/dS) under a maximum-likelihood codon substitution model: a
+       continuous-time chain over the 61 sense codons, with branch lengths estimated from the
+       family and the germline pinned at the root. ``--partition`` is ``region`` (one omega per
+       IMGT region), ``fwr_cdr`` or ``single``. ``--targeting`` supplies a mutability table
+       fitted on a **separate** panel, which scales each codon's rate so that omega measures
+       what selection kept rather than where hypermutation aimed. ``--interval`` adds
+       profile-likelihood bounds and costs about ten more full fits per bound, which is why it
+       is off by default; ``--confidence`` picks 0.90, 0.95 or 0.99. ``--method``,
+       ``--min-size`` and ``--clone-column`` are as in ``trees``. The no-selection point is
+       **1**, not the 0 of ``selection``'s ``sigma``.
+   * - ``families``
+     - Clonal families by bucket-and-threshold single linkage. ``--threshold`` is a fraction
+       of junction length; ``--bucket-by`` sets the bucket columns (junction length is always
+       added); ``--distances`` emits nearest-neighbour distances instead of a partition;
+       ``--full`` keeps every input column; ``--resolve-germline`` (on by default) gives each
+       family the germline most of its rows carry, so the output can be built into trees --
+       ``--no-resolve-germline`` keeps the per-sequence germlines; ``--max-bucket`` refuses a
+       bucket whose quadratic comparison would be too large.
+
+   * - ``trees``
+     - Germline-rooted lineage tree per family, as an edge table. ``--method`` picks ``mst``
+       (every node observed) or ``nj`` (adds unobserved internal ancestors); ``--newick`` and
+       ``--dot`` additionally write those formats; ``--min-size`` skips small families;
+       ``--clone-column`` names the family column.
+   * - ``switches``
+     - Fewest label changes each family's tree requires, by parsimony. ``--label`` names the
+       discrete trait (tissue, timepoint, isotype). A **count, not a test**. Takes the same
+       ``--method``, ``--min-size`` and ``--clone-column``.
+   * - ``compartment``
+     - Per-family occupancy of each compartment, with its sampling availability and its depth
+       in the tree. ``--label`` names the compartment column; ``--compartments`` declares what
+       the design sampled, which is what turns an absence into ``not_detected`` rather than
+       ``availability_unknown``. Reports no direction and no timing.
+   * - ``persistence``
+     - Which ordered samples each family spans. ``--label`` names the timepoint column and
+       ``--order`` the timepoints in **sampling order** -- required, because names sort
+       alphabetically rather than chronologically.
+
+   * - ``spectrum``
+     - Site frequency spectrum of hypermutation, one row per distinct mutation per family,
+       each with its own callable denominator. ``--root`` picks ``germline`` or ``mrca``;
+       ``--bins`` emits the binned spectrum and ``--per-clone`` bins each family separately;
+       ``--column`` chooses a weighted frequency; ``--events`` also writes how many times each
+       substitution arose on the tree.
+
+   * - ``export``
+     - Trees as auditable tables plus one Graphviz drawing and its legend. Writes
+       ``nodes.tsv``, ``edges.tsv``, ``membership.tsv`` and, with ``--annotate``,
+       ``annotations.tsv``. ``--view`` picks ``topology`` or ``phylogram`` and the DOT says
+       which in its own caption; ``--collapse`` folds uniform clades and records every one in
+       ``collapsed.tsv``; ``--image`` renders a vector file with Graphviz. ``--out-dir``
+       is where all of that lands. ``--node-label`` is ``none`` (uniform readable circles,
+       the default) or ``id`` (each node's sequence ids written into it, which only reads on
+       a small tree). ``--max-nodes`` is the size above which a tree is refused rather than
+       cropped.
+
+   * - ``candidates``
+     - Antibody candidates for proteomic identification, in the
+       `vdjaqp <https://github.com/antigenomics/vdjaqp>`_ candidate-table contract, plus the
+       residues at which a family's candidates differ in **amino acid** -- a synonymous
+       difference separates nothing a mass spectrometer can see. ``--out-dir`` takes
+       ``candidates.parquet`` (Parquet because ``region_ids`` is one list per residue) and
+       ``discriminating.tsv``. ``--include`` is a comma-separated subset of ``observed``,
+       ``family_consensus`` and ``inferred_ancestor``; ``observed`` alone gives a search
+       database containing no hypotheses. ``--method`` and ``--min-size`` are as in ``trees``
+       (only ``nj`` produces inferred ancestors), ``--clone-column`` names the family column
+       and ``--junction`` the nucleotide junction that fixes every residue coordinate. No
+       count of reads, molecules or cells crosses into the table.
+
+   * - ``genotype``
+     - Positions that look like a germline allele difference rather than hypermutation.
+       ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
+       counts each clone once, ``--min-observations`` and ``--min-frequency`` set the floors,
+       ``--report`` prints the alignment report first.
+
+``--n-rows`` on every one of them reads only the first N rows, for a quick look at a large file.
+
+.. code-block:: bash
+
+   vdjtools lineage profile   airr.tsv --max-position 312 -o shm.tsv
+   vdjtools lineage motifs    airr.tsv -o motifs.tsv
+   vdjtools lineage targeting reference.tsv -o mutability.tsv --substitution-out sub.tsv
+   vdjtools lineage selection airr.tsv --targeting mutability.tsv --by region -o sel.tsv
+   vdjtools lineage families  airr.tsv --distances -o distances.tsv
+   vdjtools lineage families  airr.tsv --threshold auto --bucket-by v_call,j_call -o fam.tsv
+   vdjtools lineage trees     clones.tsv --method nj --newick trees.nwk --dot biggest.dot -o edges.tsv
+   vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
+   vdjtools lineage compartment clones.tsv --label tissue --compartments blood,tumour -o occ.tsv
+   vdjtools lineage persistence clones.tsv --label timepoint --order d0,d14,d28 -o pers.tsv
+   vdjtools lineage spectrum  clones.tsv --bins 20 --per-clone --events ev.tsv -o sfs.tsv
+   vdjtools lineage export    clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
+   vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
+   vdjtools lineage omega clones.tsv -o omega.tsv --targeting panel.mutability.tsv
+   vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
+
 Single cell
 -----------
 

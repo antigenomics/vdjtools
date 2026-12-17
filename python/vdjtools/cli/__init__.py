@@ -1926,3 +1926,583 @@ def calibrate_selection(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2)+"\n")
     typer.echo(str(out))
+
+
+lineage_app = typer.Typer(
+    no_args_is_help=True,
+    help="B-cell lineage: SHM profiles, targeting models, selection, clonal families.\n\n"
+         "Every command reads an AIRR table. The SHM commands need IMGT-gapped "
+         "`sequence_alignment` and `germline_alignment` columns; `families` needs only "
+         "`junction_nt`, `v_call` and `j_call`.",
+)
+app.add_typer(lineage_app, name="lineage")
+
+
+def _read_airr_flat(path: Path, n_rows: Optional[int]) -> pl.DataFrame:
+    """Read an AIRR TSV/Parquet without collapsing. Lineage work is per sequence.
+
+    Deliberately NOT `io.read`: that collapses duplicate (v_call, j_call, junction) rows into
+    clonotypes, which is right for repertoire statistics and wrong here -- two sequences with
+    the same junction and different mutations are two observations of hypermutation, and
+    collapsing them discards exactly the signal these commands measure.
+    """
+    if path.suffix.lower() in (".parquet", ".pq"):
+        df = pl.read_parquet(path)
+        return df.head(n_rows) if n_rows else df
+    return pl.read_csv(path, separator="\t", infer_schema_length=0, n_rows=n_rows)
+
+
+def _lineage_tables(df, *, on: str, method: str, min_size: int, clone_column: str,
+                    max_position=None):
+    """Mutation/opportunity tables counted per sequence or per tree branch."""
+    from vdjtools.lineage import branch_profile, family_trees, profile
+    if on == "sequence":
+        return profile(df, max_position=max_position)
+    if on != "branch":
+        raise typer.BadParameter("--on must be 'sequence' or 'branch'")
+    if clone_column not in df.columns:
+        raise typer.BadParameter(
+            f"--on branch needs clonal families: no {clone_column!r} column. Assign them with "
+            "`vdjtools lineage families` first.")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    _info(f"{len(trees)} trees; counting each substitution once, on the branch it arose on")
+    return branch_profile(trees, max_position=max_position)
+
+
+@lineage_app.command("profile")
+def lineage_profile(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Output path (TSV/Parquet)."),
+    summary: bool = typer.Option(True, help="Emit the per-sequence summary rather than every "
+                                            "mutation."),
+    max_position: Optional[int] = typer.Option(None, help="Truncate at this alignment position; "
+                                                          "312 is the end of the IMGT V region."),
+    on: str = typer.Option("sequence", help="`sequence` counts a mutation once per carrier; "
+                                            "`branch` counts it once where it arose, against "
+                                            "the ancestor it acted on. Branch needs clone_id."),
+    method: str = typer.Option("mst", help="Tree topology, when --on branch."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this, when --on branch."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None, help="Read only the first N rows."),
+) -> None:
+    """Per-position SHM profile: mutations, callable opportunities, R/S classification."""
+    from vdjtools.lineage import profile_summary
+    tables = _lineage_tables(_read_airr_flat(path, n_rows), on=on, method=method,
+                             min_size=min_size, clone_column=clone_column,
+                             max_position=max_position)
+    _write(profile_summary(tables) if summary else tables["mutations"], out)
+
+
+@lineage_app.command("motifs")
+def lineage_motifs(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    synonymous_only: bool = typer.Option(False, help="Count only synonymous mutations, which "
+                                                     "carry the least selection."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Hotspot and coldspot motif enrichment against a flat positional expectation."""
+    from vdjtools.lineage import motif_enrichment, profile
+    _write(motif_enrichment(profile(_read_airr_flat(path, n_rows)),
+                            synonymous_only=synonymous_only), out)
+
+
+@lineage_app.command("targeting")
+def lineage_targeting(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Mutability table out."),
+    substitution_out: Optional[Path] = typer.Option(None, help="Substitution table out."),
+    synonymous_only: bool = typer.Option(True, help="Fit from synonymous mutations only."),
+    weight_denominator: bool = typer.Option(
+        True, help="Weight each position's opportunity by how many of its three substitutions "
+                   "would be silent. Off reproduces the unweighted published estimator."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Fit a 5-mer targeting model (mutability and substitution) from synonymous mutations."""
+    from vdjtools.lineage import fit_targeting, profile
+    model = fit_targeting(profile(_read_airr_flat(path, n_rows)),
+                          synonymous_only=synonymous_only,
+                          weight_denominator=weight_denominator)
+    _info(f"fitted {model.source} on {model.n_mutations} mutations; "
+          f"{model.coverage():.1%} of 5-mer contexts covered")
+    _write(model.mutability, out)
+    if substitution_out is not None:
+        _write(model.substitution, substitution_out)
+
+
+@lineage_app.command("selection")
+def lineage_selection(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    targeting: Optional[Path] = typer.Option(
+        None, help="Mutability TSV from `lineage targeting`, fitted on a SEPARATE panel. "
+                   "Without one the expectation is flat, which reverses the sign of the CDR "
+                   "signal -- see the docs."),
+    by: str = typer.Option("region", help="Comma-separated grouping columns, or '' for the "
+                                          "whole table."),
+    on: str = typer.Option("sequence", help="`sequence` counts a mutation once per carrier, "
+                                            "which counts one early event again in every "
+                                            "descendant; `branch` counts it once where it "
+                                            "arose. Branch needs clone_id."),
+    method: str = typer.Option("mst", help="Tree topology, when --on branch."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this, when --on branch."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Selection strength as log odds of replacement against the targeting expectation."""
+    from vdjtools.lineage import load_targeting, selection
+    model = load_targeting(str(targeting)) if targeting else None
+    keys = tuple(k for k in by.split(",") if k)
+    if model is None:
+        _info("no targeting model given: the expectation is flat and every region will look "
+              "purifying. Fit one with `vdjtools lineage targeting` on a separate panel.")
+    tables = _lineage_tables(_read_airr_flat(path, n_rows), on=on, method=method,
+                             min_size=min_size, clone_column=clone_column)
+    _write(selection(tables, model=model, by=keys), out)
+
+
+@lineage_app.command("omega")
+def lineage_omega(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns and clone_id."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    partition: str = typer.Option("region", help="One omega per IMGT region, per `fwr_cdr`, or "
+                                                 "a `single` omega for the whole V region."),
+    targeting: Optional[Path] = typer.Option(
+        None, help="Mutability TSV from `lineage targeting`, fitted on a SEPARATE panel. It "
+                   "scales each codon's substitution rate, so omega measures selection rather "
+                   "than where hypermutation aims."),
+    interval: bool = typer.Option(False, "--interval", help="Profile-likelihood bounds. Each "
+                                                            "bound is about ten more full "
+                                                            "fits, so this is off by default."),
+    confidence: float = typer.Option(0.95, help="Interval level: 0.90, 0.95 or 0.99."),
+    method: str = typer.Option("mst", help="Tree topology. `nj` adds unobserved ancestors, "
+                                           "which the likelihood integrates over."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Selection as omega (dN/dS) under a maximum-likelihood codon substitution model."""
+    from vdjtools.lineage import codon_selection, family_trees, load_targeting
+    df = _read_airr_flat(path, n_rows)
+    if clone_column not in df.columns:
+        raise typer.BadParameter(
+            f"no {clone_column!r} column: omega is estimated over clonal families. Assign them "
+            "with `vdjtools lineage families` first.")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    model = load_targeting(str(targeting)) if targeting else None
+    if model is None:
+        _info("no targeting model given: every codon site runs at the same rate, so omega "
+              "carries where hypermutation aims as well as what selection kept.")
+    _info(f"{len(trees)} trees; fitting branch lengths and one omega per {partition}")
+    table = codon_selection(list(trees.values()), partition=partition, model=model,
+                            interval=interval, confidence=confidence)
+    for row in table.iter_rows(named=True):
+        _info(f"  {row['partition']}: omega {row['omega']:.4f} "
+              f"on {row['n_codon_sites']} codon sites")
+    _write(table, out)
+
+
+@lineage_app.command("families")
+def lineage_families(
+    path: Path = typer.Argument(..., help="AIRR table with junction_nt, v_call, j_call."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    threshold: str = typer.Option("0.15", help="Junction distance as a FRACTION of junction "
+                                               "length, or 'auto' to scale it with the "
+                                               "measured mutation frequency (needs alignment "
+                                               "columns). Choose a fixed one from "
+                                               "`lineage distances`."),
+    bucket_by: str = typer.Option("v_call,j_call", help="Comma-separated bucket columns; "
+                                                        "junction length is always added."),
+    distances: bool = typer.Option(False, "--distances", help="Emit nearest-neighbour distances "
+                                                              "instead of a partition."),
+    full: bool = typer.Option(False, "--full", help="Keep every input column. Off by default "
+                                                    "because the alignment columns are each "
+                                                    "longer than the rest of the row."),
+    max_bucket: int = typer.Option(50_000, help="Refuse a bucket larger than this; the "
+                                                "comparison is quadratic in bucket size."),
+    resolve_germline: bool = typer.Option(True, "--resolve-germline/--no-resolve-germline",
+                                          help="Give each family one germline, the one most of "
+                                               "its rows carry, so `lineage trees` can build "
+                                               "from this output. Members of a real family "
+                                               "disagree when an allele call flips on a few "
+                                               "mutated reads. Needs germline_alignment."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Assign clonal families by bucket-and-threshold single linkage."""
+    from vdjtools.lineage import (clonal_families, clone_germline, distance_to_nearest,
+                                  mutation_frequency)
+    df = _read_airr_flat(path, n_rows)
+    buckets = tuple(b for b in bucket_by.split(",") if b)
+    if distances:
+        res = distance_to_nearest(df, bucket_by=buckets)
+        _write(res if full else res.select(
+            [c for c in ("sequence_id", "v_call", "j_call", "distance_to_nearest")
+             if c in res.columns]), out)
+        return
+    thr = "auto" if threshold.strip().lower() == "auto" else float(threshold)
+    res = clonal_families(df, threshold=thr, bucket_by=buckets, max_bucket=max_bucket)
+    if thr == "auto":
+        _info(f"auto threshold {res['junction_threshold'].max()} substitutions at the "
+              f"longest junction; measured mutation frequency "
+              f"{mutation_frequency(df):.4f}")
+    _info(f"{res['clone_id'].n_unique()} families over {res.height} sequences "
+          f"(largest {res['clone_size'].max()})")
+    if resolve_germline and "germline_alignment" in res.columns:
+        res = clone_germline(res)
+        mixed = res.filter(pl.col("germline_resolved"))["clone_id"].n_unique()
+        _info(f"{mixed} famil{'y' if mixed == 1 else 'ies'} carried more than one germline; "
+              "each now uses the one most of its rows carry")
+    if not full:
+        keep = ["sequence_id", *buckets, "clone_id", "clone_size", "junction_threshold",
+                "germline_variants"]
+        res = res.select([c for c in dict.fromkeys(keep) if c in res.columns])
+    _write(res, out)
+
+
+@lineage_app.command("trees")
+def lineage_trees(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Edge table (TSV/Parquet)."),
+    newick: Optional[Path] = typer.Option(None, help="Write one Newick tree per line, "
+                                                     "`clone_id<TAB>newick`."),
+    dot: Optional[Path] = typer.Option(None, help="Write Graphviz DOT for the largest family."),
+    method: str = typer.Option("mst", help="'mst' keeps every node observed; 'nj' adds "
+                                           "unobserved internal ancestors."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id", help="Family column."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Build germline-rooted lineage trees, one per clonal family."""
+    from vdjtools.lineage import ancestral, family_trees, to_dot, to_newick
+    trees = family_trees(_read_airr_flat(path, n_rows), method=method, min_size=min_size,
+                         clone_column=clone_column)
+    if not trees:
+        _info(f"no family reached min_size={min_size}; nothing to build")
+    _info(f"{len(trees)} trees, {sum(len(t) for t in trees.values())} nodes total")
+    frames = []
+    for clone, tree in trees.items():
+        anc = ancestral(tree).select("node_id", "reconstructed", "n_ambiguous")
+        frames.append(tree.edges.with_columns(pl.lit(clone).alias("clone_id"))
+                      .join(anc.rename({"node_id": "child"}), on="child", how="left")
+                      .select("clone_id", "parent", "child", "distance", "reconstructed",
+                              "n_ambiguous"))
+    _write(pl.concat(frames) if frames else pl.DataFrame(
+        schema={"clone_id": pl.String, "parent": pl.String, "child": pl.String,
+                "distance": pl.Int64, "reconstructed": pl.Boolean, "n_ambiguous": pl.Int64}), out)
+    if newick is not None:
+        newick.write_text("".join(f"{c}\t{to_newick(t)}\n" for c, t in trees.items()))
+        _info(f"wrote {len(trees)} Newick trees → {newick}")
+    if dot is not None and trees:
+        biggest = max(trees.values(), key=len)
+        dot.write_text(to_dot(biggest) + "\n")
+        _info(f"wrote DOT for {biggest.clone_id} ({len(biggest)} nodes) → {dot}")
+
+
+@lineage_app.command("switches")
+def lineage_switches(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a label."),
+    label_column: str = typer.Option(..., "--label", help="Discrete per-sequence trait: tissue, "
+                                                          "timepoint, isotype."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Count the fewest label changes each family's tree requires (parsimony).
+
+    A count, not a test: it says what the tree requires, not whether that is more or fewer
+    switches than chance would give.
+    """
+    from vdjtools.lineage import family_trees, node_labels, switch_count
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    by_id = dict(zip(df["sequence_id"].to_list(), df[label_column].to_list()))
+    frames = [switch_count(tree, node_labels(tree, by_id)) for tree in trees.values()]
+    _write(pl.concat(frames) if frames else pl.DataFrame(
+        schema={"clone_id": pl.String, "n_switches": pl.Int64, "n_labelled": pl.Int64,
+                "n_nodes": pl.Int64, "n_states": pl.Int64}), out)
+
+
+@lineage_app.command("compartment")
+def lineage_compartment(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a label."),
+    label_column: str = typer.Option(..., "--label", help="Per-sequence compartment, tissue or "
+                                                          "specimen column."),
+    compartments: Optional[str] = typer.Option(
+        None, "--compartments", help="Comma-separated compartments the design SAMPLED. Declaring "
+                                     "them is what makes an absence 'not_detected'; without it "
+                                     "an absence is 'availability_unknown', because nothing in "
+                                     "the table says the compartment was looked for."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this; 1 keeps singletons."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Per-family occupancy of each compartment, with availability and depth in the tree.
+
+    Reports where each compartment sits in the topology and how many nodes it shares with
+    another. It reports no direction and no timing: a cross-sectional tree cannot establish
+    either, whatever the depths look like.
+    """
+    from vdjtools.lineage import compartment_summary, family_trees
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    declared = [c.strip() for c in compartments.split(",")] if compartments else None
+    labels = {k: v for k, v in zip(df["sequence_id"].to_list(), df[label_column].to_list())
+              if v is not None}
+    res = compartment_summary(list(trees.values()), labels, compartments=declared)
+    _write(res, out)
+
+
+@lineage_app.command("persistence")
+def lineage_persistence(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a timepoint."),
+    label_column: str = typer.Option(..., "--label", help="Per-sequence timepoint column."),
+    order: str = typer.Option(..., "--order", help="Comma-separated timepoints in SAMPLING "
+                                                   "order. Required: timepoint names sort "
+                                                   "alphabetically, not chronologically, so no "
+                                                   "order is inferred from the data."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this; 1 keeps singletons."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Which ordered samples each family spans, given the ordering explicitly.
+
+    A family absent from a middle sample is reported as non-contiguous rather than smoothed
+    into its span. No rate, direction or elapsed time is derived from the ordering.
+    """
+    from vdjtools.lineage import family_trees, persistence
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    labels = {k: v for k, v in zip(df["sequence_id"].to_list(), df[label_column].to_list())
+              if v is not None}
+    _write(persistence(list(trees.values()), labels,
+                       order=[t.strip() for t in order.split(",")]), out)
+
+
+@lineage_app.command("spectrum")
+def lineage_spectrum(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    root: str = typer.Option("germline", help="Count mutations from the germline, or from "
+                                              "each family's most recent common ancestor "
+                                              "(`mrca`), which drops what the whole family "
+                                              "shares."),
+    bins: int = typer.Option(0, help="Emit the binned spectrum with this many frequency bins "
+                                     "instead of the per-site table. 0 keeps the sites."),
+    per_clone: bool = typer.Option(False, "--per-clone", help="Bin each family separately."),
+    column: str = typer.Option("frequency", help="Which frequency to bin: the unweighted one, "
+                                                 "or `<weight>_frequency` for a weighted one."),
+    events: Optional[Path] = typer.Option(None, "--events", help="Also write how many times "
+                                                                 "each substitution arose on "
+                                                                 "the tree."),
+    max_position: Optional[int] = typer.Option(None, help="Truncate the alignment here."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Site frequency spectrum of somatic hypermutation, one row per distinct mutation.
+
+    A mutation's identity is its position and its pair of bases; two derived bases at one
+    position are two sites, never pooled. Each site carries its own callable denominator, so a
+    frequency of 1 on two covered members is not mistaken for one on forty.
+    """
+    from vdjtools.lineage import branch_events, family_trees, site_spectrum, spectrum_bins
+    df = _read_airr_flat(path, n_rows)
+    if clone_column not in df.columns:
+        raise typer.BadParameter(f"{clone_column!r} is not a column; have {df.columns}")
+    sites = site_spectrum(df, clone_column=clone_column, root=root, max_position=max_position)
+    if events is not None:
+        _write(branch_events(family_trees(df, clone_column=clone_column, min_size=2)), events)
+    if bins:
+        sites = spectrum_bins(sites, bins=bins, column=column,
+                              by=("clone_id",) if per_clone else ())
+    elif per_clone:
+        raise typer.BadParameter("--per-clone only applies with --bins; the site table is "
+                                 "already per clone")
+    _write(sites, out)
+
+
+@lineage_app.command("export")
+def lineage_export(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out_dir: Path = typer.Option(..., "--out-dir", "-o", help="Directory for the tables, the "
+                                                              "DOT and the legend."),
+    annotate: Optional[str] = typer.Option(None, "--annotate", help="Comma-separated per-"
+                                                                    "sequence columns to carry "
+                                                                    "into the annotation table "
+                                                                    "and colour the first of "
+                                                                    "them in the drawing."),
+    view: str = typer.Option("topology", help="`topology` (edge length means nothing) or "
+                                              "`phylogram` (one rank step = one substitution)."),
+    clone: Optional[str] = typer.Option(None, "--clone", help="Which family to draw. Default "
+                                                              "is the largest."),
+    collapse: int = typer.Option(0, "--collapse", help="Fold uniform clades of at least this "
+                                                       "many nodes, recording every one in "
+                                                       "collapsed.tsv. 0 folds nothing."),
+    max_nodes: int = typer.Option(400, help="Refuse to draw a bigger tree rather than crop it."),
+    node_label: str = typer.Option("none", help="`none` keeps nodes a readable uniform size; "
+                                                "`id` writes each node's sequence ids into it, "
+                                                "which only reads on a small tree."),
+    image: Optional[Path] = typer.Option(None, "--image", help="Also render the DOT to this "
+                                                               "vector file with Graphviz."),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Export trees as auditable tables plus one Graphviz drawing and its legend.
+
+    Writes `nodes.tsv`, `edges.tsv`, `membership.tsv` and, with `--annotate`,
+    `annotations.tsv` -- the complete machine-readable record, whatever the drawing shows.
+    The DOT states in its own caption what its geometry means, so that cannot be lost when
+    the image is pasted somewhere else.
+    """
+    from vdjtools.lineage import (collapse_subtrees, edge_table, family_trees, membership,
+                                  node_annotations, node_table, render, to_graphviz)
+    df = _read_airr_flat(path, n_rows)
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _write(node_table(trees), out_dir / "nodes.tsv")
+    _write(edge_table(trees), out_dir / "edges.tsv")
+    _write(membership(trees, df), out_dir / "membership.tsv")
+    columns = [c.strip() for c in annotate.split(",")] if annotate else []
+    if columns:
+        _write(node_annotations(trees, df, columns=columns), out_dir / "annotations.tsv")
+
+    if clone is not None and clone not in trees:
+        raise typer.BadParameter(f"no family {clone!r}; have {sorted(trees)[:5]}")
+    drawn = trees[clone] if clone is not None else max(trees.values(), key=len)
+    labels = None
+    if columns:
+        by_id = dict(zip(df["sequence_id"].to_list(), df[columns[0]].to_list()))
+        labels = {}
+        for node in drawn.nodes["node_id"].to_list():
+            seen = {by_id.get(part) for part in node.split("|")} - {None}
+            if len(seen) == 1:
+                labels[node] = str(seen.pop())
+    sizes = None
+    if collapse:
+        drawn, provenance = collapse_subtrees(drawn, min_size=collapse, labels=labels)
+        _write(provenance, out_dir / "collapsed.tsv")
+        sizes = dict(zip(provenance["node_id"].to_list(),
+                         provenance["n_observations"].to_list()))
+        _info(f"folded {provenance['node_id'].n_unique()} clade(s), "
+              f"{provenance.height} nodes; the full tree is still in nodes.tsv")
+    dot, legend = to_graphviz(drawn, view=view, annotation=labels, sizes=sizes,
+                              max_nodes=max_nodes, node_label=node_label,
+                              title=drawn.clone_id)
+    (out_dir / "tree.dot").write_text(dot + "\n")
+    _write(legend, out_dir / "legend.tsv")
+    _info(f"{len(trees)} trees; drew {drawn.clone_id} ({len(drawn)} nodes) → "
+          f"{out_dir / 'tree.dot'}")
+    if image is not None:
+        render(dot, image)
+        _info(f"rendered → {image}")
+
+
+@lineage_app.command("candidates")
+def lineage_candidates(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignment columns and "
+                                          "the nucleotide junction."),
+    out_dir: Path = typer.Option(..., "--out-dir", "-o", help="Directory for the candidate "
+                                                              "table and the discriminating "
+                                                              "residues."),
+    include: str = typer.Option("observed,family_consensus,inferred_ancestor", "--include",
+                                help="Comma-separated candidate sources to emit. Use "
+                                     "`observed` alone for a search database containing no "
+                                     "hypotheses."),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`. Only `nj` "
+                                           "produces inferred ancestors; on `mst` every node "
+                                           "is an observed sequence."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    junction_column: str = typer.Option("junction", "--junction", help="Nucleotide junction, "
+                                                                       "anchors included. It "
+                                                                       "fixes every residue "
+                                                                       "coordinate."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Emit antibody candidates for proteomic identification, plus what separates them.
+
+    Writes `candidates.parquet` -- Parquet because `region_ids` is one list per residue and a
+    TSV cell cannot hold it -- and `discriminating.tsv`, the residues at which a family's
+    candidates differ in amino acid. A synonymous difference separates nothing a mass
+    spectrometer can see, so that table is in residues, not nucleotides.
+
+    Every row carries `candidate_source`, and no count of reads, molecules or cells crosses
+    into the table: repertoire weight is not protein abundance.
+    """
+    from vdjtools.lineage import candidates, discriminating_residues, family_trees
+    sources = tuple(s.strip() for s in include.split(",") if s.strip())
+    df = _read_airr_flat(path, n_rows)
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    frame = candidates(trees, df, include=sources, junction_column=junction_column)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _write(frame, out_dir / "candidates.parquet")
+    separating = discriminating_residues(frame)
+    _write(separating, out_dir / "discriminating.tsv")
+    counts = frame.group_by("candidate_source").len().sort("candidate_source")
+    _info(f"{len(trees)} families, {frame.height} candidates "
+          f"({', '.join(f'{r[0]} {r[1]}' for r in counts.iter_rows())}); "
+          f"{separating['residue'].n_unique() if separating.height else 0} discriminating "
+          "residues")
+
+
+@lineage_app.command("genotype")
+def lineage_genotype(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns and gene calls."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Candidate positions."),
+    allele_column: str = typer.Option("v_call", "--allele", help="Call to group by."),
+    subject: Optional[str] = typer.Option(None, help="Subject column. A polymorphism belongs "
+                                                     "to a person, so pooling subjects dilutes "
+                                                     "a real difference."),
+    clone_column: Optional[str] = typer.Option(None, "--clone", help="Count each clone once. "
+                                                                    "Without it one expanded "
+                                                                    "clone can manufacture "
+                                                                    "candidates."),
+    min_observations: int = typer.Option(10, help="Floor on independent observations."),
+    min_frequency: float = typer.Option(0.5, help="Share of observations carrying the mutation."),
+    report: bool = typer.Option(False, "--report",
+                                help="Print the alignment report before gating."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Find positions that look like a germline allele difference rather than hypermutation.
+
+    An SHM profile is only as good as the germline it was called against: an allele the
+    reference lacks makes every sequence using it score a mutation at every differing position,
+    which is a fully populated and entirely plausible profile of the wrong thing.
+    """
+    from vdjtools.lineage import alignment_report, genotype_candidates, profile, read_lineage
+    df = read_lineage(path, n_rows=n_rows)
+    if df.lineage_dropped:
+        _info(f"dropped {df.lineage_dropped} rows with no usable alignment")
+    if report:
+        _info(alignment_report(df).to_dicts()[0])
+    if clone_column is None:
+        _info("NOTE: counting sequences, not clones. Members of one clone share mutations by "
+              "descent, so an expanded clone can look like a germline difference. Pass --clone "
+              "if the table has a clone column.")
+    got = genotype_candidates(profile(df), calls=df, allele_column=allele_column,
+                              subject_column=subject, clone_column=clone_column,
+                              min_observations=min_observations, min_frequency=min_frequency)
+    _info(f"{got.height} candidate germline positions "
+          f"over {df[allele_column].n_unique() if allele_column in df.columns else 0} alleles")
+    _write(got, out)

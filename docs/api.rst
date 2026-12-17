@@ -577,6 +577,128 @@ Single-cell interop (``vdjtools.sc``)
 
 Single-cell AIRR Cell / 10x paired-chain interop: contig ingestion, chain resolution and pairing, doublet / mispairing QC, cluster evaluation, and bridges to scirpy, dandelion and scRepertoire. See :doc:`singlecell` for the narrative guide.
 
+``vdjtools.lineage.mutations``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Per-position SHM profile: mutations, callable opportunities, R/S classification, 5-mer context.
+
+.. automodule:: vdjtools.lineage.mutations
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.targeting``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+5-mer mutability and substitution models, and hotspot/coldspot motif enrichment.
+
+.. automodule:: vdjtools.lineage.targeting
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.selection``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selection strength as log odds of replacement against the targeting expectation.
+
+.. automodule:: vdjtools.lineage.selection
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.families``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Clonal family inference by bucket-and-threshold single linkage.
+
+.. automodule:: vdjtools.lineage.families
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.read``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Lossless ingest and the germline-genotype gate.
+
+.. automodule:: vdjtools.lineage.read
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.trees``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Germline-rooted trees, parsimony ancestral reconstruction, switch counting, Newick and DOT.
+
+.. automodule:: vdjtools.lineage.trees
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.export``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Membership, node and edge tables, declared clade collapse, Graphviz DOT and vector rendering.
+
+.. automodule:: vdjtools.lineage.export
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.aqp``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Antibody candidates for proteomic identification, and the residues that separate them.
+
+.. automodule:: vdjtools.lineage.aqp
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.codon``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selection as omega (dN/dS) under a maximum-likelihood codon substitution model.
+
+.. automodule:: vdjtools.lineage.codon
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.spectrum``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Family-resolved site frequency spectra, branch-event counts and frequency binning.
+
+.. automodule:: vdjtools.lineage.spectrum
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.compartment``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Compartment occupancy with explicit sampling availability, position in the tree, and
+persistence across ordered samples.
+
+.. automodule:: vdjtools.lineage.compartment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.schema``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Column contract, status and mask vocabularies, and the run manifest.
+
+.. automodule:: vdjtools.lineage.schema
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+
 ``vdjtools.sc.read``
 ~~~~~~~~~~~~~~~~~~~~
 

@@ -50,6 +50,7 @@ Polars frames. arda supplies the germline reference and seqtree supplies native 
 | **Recombination & Pgen** | Score nucleotide and amino-acid generation probabilities, generate synthetic receptors and fit recombination models with latent gene, trimming and insertion histories. Use current `isalgo` models or explicit frozen `olga-legacy` models. | [Model workshop](https://docs.isalgo.dev/vdjtools/model.html) |
 | **Paired data & single cells** | Import 10x/CellRanger, AIRR cell tables and arda cells; inspect chain multiplicity, resolve and pair chains, flag mispairing, calculate paired Pgen and bridge single-cell ecosystems. | [Single-cell guide](https://docs.isalgo.dev/vdjtools/singlecell.html) |
 | **Cohort features & signatures** | Export statistical feature tables, fit and reuse sample PCA, or project onto published vsig corpora; join complementary mirpy rsig coordinates by sample. | [Features & PCA](https://docs.isalgo.dev/vdjtools/features.html) · [Signatures](https://docs.isalgo.dev/vdjtools/signature.html) |
+| **B-cell lineages & selection** | Infer clonal families from junction similarity, build lineage trees with ancestral reconstruction, fit 5-mer hypermutation targeting models, and measure selection both as a log-odds ratio against targeting and as omega under a codon substitution model. Export trees, mutation spectra, compartment occupancy and antibody candidates for proteomics. | [B-cell lineages](https://docs.isalgo.dev/vdjtools/lineage.html) |
 | **Downstream tools** | Query VDJdb for receptor specificity with VDJmatch; build receptor and repertoire embeddings with mirpy. | [VDJmatch](https://github.com/antigenomics/vdjmatch) · [mirpy](https://github.com/antigenomics/mirpy) |
 
 **Choose the unit first:** bulk analyses operate on clonotypes; single-cell readers
@@ -127,6 +128,7 @@ feature selection, coverage, imputation, feature-space identities and saved rota
 | Published vsig/rsig corpus coordinates | [Signatures](https://docs.isalgo.dev/vdjtools/signature.html) · [Methods](https://docs.isalgo.dev/vdjtools/signature-methods.html) · [Channels](https://docs.isalgo.dev/vdjtools/channels.html) |
 | Pgen, generation and model fitting | [Model workshop](https://docs.isalgo.dev/vdjtools/model.html) |
 | Single-cell data and interoperability | [Single cell](https://docs.isalgo.dev/vdjtools/singlecell.html) |
+| Clonal families, lineage trees, hypermutation and selection | [B-cell lineages](https://docs.isalgo.dev/vdjtools/lineage.html) |
 | Functions, flags, examples and terms | [API](https://docs.isalgo.dev/vdjtools/api.html) · [Commands](https://docs.isalgo.dev/vdjtools/cli.html) · [Examples](https://docs.isalgo.dev/vdjtools/notebooks.html) · [Glossary](https://docs.isalgo.dev/vdjtools/glossary.html) |
 
 Recorded [performance measurements](https://docs.isalgo.dev/vdjtools/index.html#performance)
