@@ -637,6 +637,17 @@ Germline-rooted trees, parsimony ancestral reconstruction, switch counting, Newi
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.compartment``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Compartment occupancy with explicit sampling availability, position in the tree, and
+persistence across ordered samples.
+
+.. automodule:: vdjtools.lineage.compartment
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.schema``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -163,7 +163,8 @@ def clonal(tmp_path):
                 seq[p] = "T" if germ[p] != "T" else "A"
             rows.append({"sequence_id": f"f{family}s{k}", "clone_id": f"C{family}",
                          "sequence_alignment": "".join(seq), "germline_alignment": germ,
-                         "tissue": "blood" if k < 2 else "tumour"})
+                         "tissue": "blood" if k < 2 else "tumour",
+                         "timepoint": ("d0", "d0", "d14", "d28")[k]})
             cid += 1
     path = tmp_path / "clonal.tsv"
     pl.DataFrame(rows).write_csv(path, separator="\t")
@@ -280,3 +281,44 @@ def test_a_fixed_threshold_still_works_as_a_number(tmp_path):
     out = tmp_path / "fam2.tsv"
     run("lineage", "families", str(path), "--threshold", "0.12", "-o", str(out))
     assert read(out).height == 4
+
+
+def test_compartment_reports_occupancy_per_family(clonal, tmp_path):
+    out = tmp_path / "c.tsv"
+    run("lineage", "compartment", str(clonal), "--label", "tissue", "-o", str(out))
+    got = read(out)
+    assert set(got["clone_id"].to_list()) == {"C0", "C1"}
+    assert set(got["compartment"].to_list()) == {"blood", "tumour"}
+    assert all(v == "observed" for v in got["status"].to_list())
+    assert all(int(v) == 2 for v in got["n_observations"].to_list())
+
+
+def test_declaring_the_compartments_turns_an_absence_into_not_detected(clonal, tmp_path):
+    out = tmp_path / "c.tsv"
+    run("lineage", "compartment", str(clonal), "--label", "tissue",
+        "--compartments", "blood,tumour,lymph", "-o", str(out))
+    got = read(out).filter(pl.col("compartment") == "lymph")
+    assert got.height == 2
+    assert set(got["status"].to_list()) == {"not_detected"}
+
+
+def test_persistence_needs_the_order_and_uses_it(clonal, tmp_path):
+    out = tmp_path / "p.tsv"
+    run("lineage", "persistence", str(clonal), "--label", "timepoint",
+        "--order", "d0,d14,d28", "-o", str(out))
+    got = read(out)
+    assert set(got["clone_id"].to_list()) == {"C0", "C1"}
+    assert all(v == "ok" for v in got["status"].to_list())
+    assert all(int(v) == 3 for v in got["n_timepoints_occupied"].to_list())
+    assert all(v.lower() == "true" for v in got["contiguous"].to_list())
+
+
+def test_persistence_refuses_an_order_that_omits_a_timepoint(clonal):
+    result = runner.invoke(app, ["lineage", "persistence", str(clonal), "--label", "timepoint",
+                                 "--order", "d0,d14"])
+    assert result.exit_code != 0
+
+
+def test_persistence_without_an_order_is_not_callable(clonal):
+    result = runner.invoke(app, ["lineage", "persistence", str(clonal), "--label", "timepoint"])
+    assert result.exit_code != 0

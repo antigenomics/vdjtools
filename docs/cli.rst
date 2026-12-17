@@ -376,6 +376,15 @@ hypermutation rather than one clonotype.
      - Fewest label changes each family's tree requires, by parsimony. ``--label`` names the
        discrete trait (tissue, timepoint, isotype). A **count, not a test**. Takes the same
        ``--method``, ``--min-size`` and ``--clone-column``.
+   * - ``compartment``
+     - Per-family occupancy of each compartment, with its sampling availability and its depth
+       in the tree. ``--label`` names the compartment column; ``--compartments`` declares what
+       the design sampled, which is what turns an absence into ``not_detected`` rather than
+       ``availability_unknown``. Reports no direction and no timing.
+   * - ``persistence``
+     - Which ordered samples each family spans. ``--label`` names the timepoint column and
+       ``--order`` the timepoints in **sampling order** -- required, because names sort
+       alphabetically rather than chronologically.
 
    * - ``genotype``
      - Positions that look like a germline allele difference rather than hypermutation.
@@ -395,6 +404,8 @@ hypermutation rather than one clonotype.
    vdjtools lineage families  airr.tsv --threshold auto --bucket-by v_call,j_call -o fam.tsv
    vdjtools lineage trees     clones.tsv --method nj --newick trees.nwk --dot biggest.dot -o edges.tsv
    vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
+   vdjtools lineage compartment clones.tsv --label tissue --compartments blood,tumour -o occ.tsv
+   vdjtools lineage persistence clones.tsv --label timepoint --order d0,d14,d28 -o pers.tsv
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell
