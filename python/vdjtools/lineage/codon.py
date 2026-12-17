@@ -447,15 +447,16 @@ def _branch_optimum(above: np.ndarray, below: np.ndarray, spec, blocks, rate: np
             site = (coef * np.exp(exponent * length)).sum(axis=0)
             if not np.all(site > 0):
                 # The spectral coefficients are signed, so an extreme length can cancel a site
-                # to zero or below. That is not a likelihood; refuse the point and let the
-                # bounded search stay away from it.
-                return math.inf
+                # to zero or below. That is not a likelihood; score the point far outside the
+                # attainable range and let the bounded search stay away from it. A large finite
+                # number rather than `inf`, so Brent's parabolic step stays arithmetic.
+                return _BAD
             total += float(np.log(site).sum())
         return -total
 
     res = minimize_scalar(neg, bounds=(math.log(MIN_BRANCH), math.log(MAX_BRANCH)),
                           method="bounded", options={"xatol": 1e-4})
-    return float(math.exp(res.x)) if math.isfinite(res.fun) else current
+    return float(math.exp(res.x)) if res.fun < _BAD else current
 
 
 def _sweep(fam: _Family, spec, t: np.ndarray) -> float:
@@ -508,6 +509,49 @@ def _sweep(fam: _Family, spec, t: np.ndarray) -> float:
     return total
 
 
+def _ascend(objective, x0, span, tol: float):
+    """Maximise the outer objective by coordinate ascent, one bounded Brent per parameter.
+
+    **Nelder-Mead was the wrong tool here for the same reason it was wrong for the branches,
+    and it failed in the way that is hardest to see: it converged near wherever it started.**
+    Measured on 182 published families with omega pinned -- which leaves kappa as the only free
+    parameter -- eight fits across omega 0.40 to 0.65 all reported kappa between 1.96 and 2.13
+    against a starting value of 2.0, while the two-parameter free fit of the same data reached
+    2.5266 and a likelihood 9.0 nats better than any of them. A simplex of one point either
+    side of the start, contracting on a tolerance, is not a search.
+
+    That mattered beyond tidiness: `omega_interval` measures its bounds from pinned refits, so
+    every profile interval was being read off fits that had barely moved from their starting
+    kappa, and a constrained fit losing to the free one no longer meant what the correctness
+    check took it to mean.
+
+    Each parameter is searched over its whole admissible range rather than a step around its
+    current value, so a sweep cannot be trapped by where it began; sweeps repeat until a whole
+    one buys less than `_FATOL`. Every parameter is a logarithm, so `tol` is relative.
+    """
+    from scipy.optimize import minimize_scalar
+
+    x = np.array(x0, dtype=float)
+    best = float(objective(x))
+    converged = False
+    for _ in range(_MAX_SWEEPS):
+        opened = best
+        for i in range(len(x)):
+            def along(value: float, i=i) -> float:
+                trial = x.copy()
+                trial[i] = value
+                return objective(trial)
+
+            res = minimize_scalar(along, bounds=span[i], method="bounded",
+                                  options={"xatol": tol})
+            if float(res.fun) < best:
+                best, x[i] = float(res.fun), float(res.x)
+        if opened - best < _FATOL:
+            converged = True
+            break
+    return x, -best, converged
+
+
 def _fit_branches(fam: _Family, spec, x0: np.ndarray | None = None):
     """Maximum-likelihood branch lengths for one family, by **coordinate ascent**.
 
@@ -555,11 +599,14 @@ def _fit_branches(fam: _Family, spec, x0: np.ndarray | None = None):
         value = _loglik(fam, spec, t)
         if value == -math.inf:
             # Every sweep so far has only raised the likelihood, so this is the first point
-            # that is not representable -- which means the previous one is the answer, not an
-            # error. With no previous one there is nothing to report and the family is refused.
-            if best == -math.inf:
-                raise ValueError(f"family {fam.clone_id!r} has no representable likelihood at "
-                                 f"any branch lengths tried; it is too deep or too divergent")
+            # that is not representable -- which means the previous one is the answer. With no
+            # previous one there is nothing to report and the family scores -inf.
+            #
+            # **Not an exception.** The outer search tries kappa and omega across their whole
+            # admissible ranges, and at the far ends of those a deep family genuinely does
+            # underflow. Raising from here turned an ordinary bad trial point into a crash of
+            # the whole fit. A likelihood that cannot be represented is refused where it is
+            # *reported*, in `fit_codon_model`, not where it is merely tried.
             break
         gain, best = value - best, value
         if gain < _FATOL:
@@ -752,8 +799,6 @@ def fit_codon_model(trees, *, partition: str = "region",
     """
     import multiprocessing as mp
 
-    from scipy.optimize import minimize
-
     from ..cores import available_cores, single_threaded_children
 
     if partition not in PARTITIONS:
@@ -830,22 +875,22 @@ def fit_codon_model(trees, *, partition: str = "region",
         for value, rows in parts:
             total += value
             state.update(rows)
-        return -total
+        # A large finite number rather than `inf`: the bounded Brent searches above interpolate
+        # a parabola through three trial points, and an infinite one makes that arithmetic nan
+        # and the search blind. `_BAD` is far outside any attainable log likelihood.
+        return -total if math.isfinite(total) else _BAD
 
     try:
         x0 = ([math.log(kappa)] if estimate_kappa else []) + [math.log(omega)] * len(free)
+        span = ([(math.log(MIN_KAPPA), math.log(MAX_KAPPA))] if estimate_kappa else []) + \
+               [(math.log(MIN_OMEGA), math.log(MAX_OMEGA))] * len(free)
         if x0:
-            # `xatol` is on log-parameters, so it is a relative tolerance on kappa and omega.
-            # `fatol` is deliberately NOT tied to it: Nelder-Mead needs both, and tying an
-            # absolute tolerance on a log likelihood to a relative one on the parameters makes
-            # the stopping rule depend on how much data there is. `_FATOL` is in nats and says
-            # what difference in fit could matter, which is a property of the question.
-            res = minimize(objective, np.array(x0), method="Nelder-Mead",
-                           options={"xatol": tol, "fatol": _FATOL,
-                                    "maxiter": 400 * max(len(x0), 1)})
-            best_x, best, converged = np.asarray(res.x), -float(res.fun), bool(res.success)
+            best_x, best, converged = _ascend(objective, x0, span, tol)
         else:
             best_x, best, converged = np.array([]), -objective(np.array([])), True
+        if not math.isfinite(best) or best <= -_BAD:
+            raise ValueError("no representable likelihood at any parameters tried; at least "
+                             "one family is too deep or too divergent to fit")
         k, omegas = unpack(best_x)
         objective(best_x)   # leave `state` holding the branch lengths of the reported optimum
     finally:
@@ -867,6 +912,19 @@ def fit_codon_model(trees, *, partition: str = "region",
         converged=converged)
 
 
+#: A cost far outside any attainable negative log likelihood, used where a trial point has no
+#: representable one. Finite on purpose: a bounded Brent search interpolates a parabola through
+#: three trial points, and an infinite one makes that arithmetic nan and the search blind.
+_BAD = 1e30
+
+#: The range kappa is searched over. A transition/transversion ratio below 0.1 or above 20 is
+#: not a rate ratio anybody has measured in a vertebrate genome; the bounds exist so each
+#: coordinate search has a finite interval, not to express a prior.
+MIN_KAPPA, MAX_KAPPA = 0.1, 20.0
+
+#: The range omega is searched over, for the same reason.
+MAX_OMEGA = 20.0
+
 #: The smallest omega a profile search will try. Below this the chain is effectively synonymous
 #: only, and the likelihood stops distinguishing values.
 MIN_OMEGA = 1e-6
@@ -886,7 +944,7 @@ _CHI2 = {0.90: 1.352771, 0.95: 1.920729, 0.99: 3.317448}
 
 
 def omega_interval(trees, fit: CodonFit, name: str, *, confidence: float = 0.95,
-                   max_omega: float = 20.0, **kwargs) -> tuple[float | None, float | None]:
+                   max_omega: float = MAX_OMEGA, **kwargs) -> tuple[float | None, float | None]:
     """Profile-likelihood interval for one partition's omega.
 
     The bound is where twice the log-likelihood drop from the maximum reaches the chi-square

@@ -577,3 +577,25 @@ def test_a_profile_interval_survives_a_fit_that_is_not_quite_the_peak(pi):
     lo, hi = omega_interval(trees, inflated, "all", partition="single")
     assert lo is None or lo < fit.omega["all"]
     assert hi is None or hi > fit.omega["all"]
+
+
+def test_a_fit_pinned_at_the_free_optimum_reproduces_the_free_fit(pi):
+    """Pinning omega at the value the free fit chose must reproduce the free fit.
+
+    The two differ only in whether omega is searched, so at the free fit's own omega they are
+    the same problem and must land in the same place. **Nelder-Mead did not**: on 182 published
+    families, every omega-pinned fit reported kappa between 1.96 and 2.13 against its 2.0
+    start, while the free fit of the same data reached 2.5266 and beat all of them by 9.0 nats.
+    That is invisible in the free fit alone, and it silently corrupted every profile interval,
+    which is measured entirely from pinned refits.
+    """
+    rng = np.random.default_rng(404)
+    trees = []
+    for i in range(3):
+        germ, kids = simulate(rng, pi, 3.0, 0.5, 30, 7, 0.3)
+        trees.append(star(germ, kids, clone_id=f"F{i}"))
+    free = fit_codon_model(trees, partition="single", regions=None, max_codons=30, pi=pi)
+    pinned = fit_codon_model(trees, partition="single", regions=None, max_codons=30, pi=pi,
+                             fixed={"all": free.omega["all"]})
+    assert pinned.log_likelihood == pytest.approx(free.log_likelihood, abs=0.05)
+    assert pinned.kappa == pytest.approx(free.kappa, rel=0.05)
