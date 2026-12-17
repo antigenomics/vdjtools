@@ -206,26 +206,37 @@ def test_an_inferred_nodes_own_sequence_is_never_read():
     assert C._loglik(fam2, spec, t) == pytest.approx(before, abs=1e-12)
 
 
-def test_the_branch_gradient_matches_a_finite_difference():
+def test_each_branch_optimum_is_the_real_optimum_of_the_whole_family():
+    """`_branch_optimum` against a brute-force scan of the family's own likelihood.
+
+    This replaces a finite-difference check on an analytic gradient that nothing calls any
+    more, and it is the stronger test: it validates the up-pass partial above the branch, the
+    down-pass partial below it, and the sum-of-exponentials algebra, by the one claim the fit
+    actually relies on -- that the length it picks maximises the whole family's likelihood with
+    every other branch held where it is.
+    """
     germ = "GCTACCGGTTTAAGCCAGGTG"
     members = ["GCTCCCGGTTTAAGCCAGGTG", "GATACCGATTTAAGCCAGGTG", "GATACCGGTTTAAGCCAGGTC",
                "GCTCCCGGTTTAAGTCAGGTG"]
     tree = lineage_tree(members, germ, ids=list("abcd"), clone_id="F", method="nj")
     fam = C._prepare(tree, scheme="single", model=None, regions=None, max_codons=7,
                      labels=["all"])
-    pi = C._empirical_pi([tree], 7)
-    spec = _spec_for([tree], pi, 2.3, 0.6, 7)
+    spec = _spec_for([tree], C._empirical_pi([tree], 7), 2.3, 0.6, 7)
     t = np.random.default_rng(3).uniform(0.05, 0.3, len(fam.edge_index))
-    value, grad = C._loglik_and_grad(fam, spec, t)
-    assert value == pytest.approx(C._loglik(fam, spec, t), abs=1e-10)
-    h = 1e-6
+
+    # Sweep to a fixed point first. One Gauss-Seidel pass optimises each branch against the
+    # values its successors still had, so the configuration is only coordinate-wise optimal
+    # once the sweeps stop moving it.
+    chosen = np.array(t)
+    for _ in range(60):
+        C._sweep(fam, spec, chosen)
+    grid = np.exp(np.linspace(math.log(C.MIN_BRANCH), math.log(C.MAX_BRANCH), 400))
     for e in range(len(t)):
-        step = t.copy()
-        step[e] += h
-        up = C._loglik(fam, spec, step)
-        step[e] -= 2 * h
-        down = C._loglik(fam, spec, step)
-        assert grad[e] == pytest.approx((up - down) / (2 * h), abs=1e-4, rel=1e-3)
+        held = np.array(chosen)
+        scanned = max(grid, key=lambda v: C._loglik(fam, spec, np.where(
+            np.arange(len(t)) == e, v, held)))
+        best = C._loglik(fam, spec, np.where(np.arange(len(t)) == e, scanned, held))
+        assert C._loglik(fam, spec, held) >= best - 1e-4, f"branch {e} is not at its optimum"
 
 
 def test_a_wide_family_stays_representable(pi):
@@ -233,7 +244,7 @@ def test_a_wide_family_stays_representable(pi):
 
     The published panel's largest family has 58 nodes. Rescaling once per node is not enough --
     the product underflows *inside* the child loop, where the final rescaling cannot reach it,
-    and the gradient then comes back as a zero that reads exactly like a converged branch.
+    and a sweep then has no partials to price its branches from.
     """
     rng = np.random.default_rng(2026)
     germ, kids = simulate(rng, pi, 2.0, 0.4, 30, 60, 0.2)
@@ -243,22 +254,10 @@ def test_a_wide_family_stays_representable(pi):
     spec = C._expand(small, support)
     for t0 in (0.01, 0.2, 5.0):
         t = np.full(len(fam.edge_index), t0)
-        value, grad = C._loglik_and_grad(fam, spec, t)
-        assert math.isfinite(value), f"likelihood underflowed at t={t0}"
-        assert np.all(np.isfinite(grad)) and np.any(grad != 0), f"gradient lost at t={t0}"
-    t = np.full(len(fam.edge_index), 0.2)
-    _, grad = C._loglik_and_grad(fam, spec, t)
-    h = 1e-6
-    for e in (0, 30, 59):
-        step = t.copy()
-        step[e] += h
-        up = C._loglik(fam, spec, step)
-        step[e] -= 2 * h
-        assert grad[e] == pytest.approx((up - C._loglik(fam, spec, step)) / (2 * h),
-                                        abs=1e-4, rel=1e-3)
+        assert math.isfinite(C._sweep(fam, spec, t)), f"likelihood underflowed at t={t0}"
+        assert math.isfinite(C._loglik(fam, spec, t))
+        assert np.all(t > C.MIN_BRANCH), f"every branch collapsed at t={t0}"
 
-
-# -- what the fit recovers ---------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
 def recovered(pi):

@@ -414,40 +414,60 @@ def _down(fam: _Family, spec, t: np.ndarray):
     return down, sent, total
 
 
-def _branch_gradient(above: np.ndarray, below: np.ndarray, t: float, spec, blocks,
-                     rate: np.ndarray) -> float:
-    """``d log L / dt`` for one branch, from the partials on either side of it.
+def _branch_optimum(above: np.ndarray, below: np.ndarray, spec, blocks, rate: np.ndarray,
+                    current: float) -> float:
+    """The exact maximising length for ONE branch, holding every other branch fixed.
 
-    ``L_s`` and its derivative share every factor but ``lam * rate``, so both come out of one
-    pair of products: with ``P = U exp(lam r t) Uinv``, ``dP/dt = U (lam r) exp(lam r t) Uinv``.
-    The per-site rescaling cancels in the ratio, so nothing here needs the scale factors.
+    Along a single branch the family's likelihood is a **sum of exponentials in that branch's
+    length and nothing else**: with ``P = U exp(lam r t) Uinv``, a site's contribution is
+    ``(above U) . (Uinv below) . exp(lam r t)``, and the two dot products do not involve ``t``.
+    So the coefficients are formed once, after which evaluating the branch's whole likelihood
+    costs O(61) per site instead of the 61x61 matrix product a re-propagation would cost -- a
+    1-D search over twenty trial lengths is cheaper than one gradient evaluation.
+
+    That is what makes coordinate ascent the right shape here, and it is also why this is how
+    phylogenetic branch lengths are fitted in general rather than by handing every branch at
+    once to a quasi-Newton method. See `_fit_branches` for what the latter did to us.
     """
-    total = 0.0
+    from scipy.optimize import minimize_scalar
+
+    terms = []
     for k, (lam, u, uinv) in enumerate(spec):
         block = blocks[k]
         if not len(block):
             continue
-        x = u.T @ above[block].T
-        y = uinv @ below[block].T
-        w = x * y * np.exp(np.outer(lam, rate[block] * t))
-        den = w.sum(axis=0)
-        num = (w * (lam[:, None] * rate[block][None, :])).sum(axis=0)
-        ok = den > 0
-        total += float((num[ok] / den[ok]).sum())
-    return total
+        coef = (u.T @ above[block].T) * (uinv @ below[block].T)
+        terms.append((coef, lam[:, None] * rate[block][None, :]))
+    if not terms:
+        return current
+
+    def neg(log_t: float) -> float:
+        length, total = math.exp(log_t), 0.0
+        for coef, exponent in terms:
+            site = (coef * np.exp(exponent * length)).sum(axis=0)
+            if not np.all(site > 0):
+                # The spectral coefficients are signed, so an extreme length can cancel a site
+                # to zero or below. That is not a likelihood; refuse the point and let the
+                # bounded search stay away from it.
+                return math.inf
+            total += float(np.log(site).sum())
+        return -total
+
+    res = minimize_scalar(neg, bounds=(math.log(MIN_BRANCH), math.log(MAX_BRANCH)),
+                          method="bounded", options={"xatol": 1e-4})
+    return float(math.exp(res.x)) if math.isfinite(res.fun) else current
 
 
-def _loglik_and_grad(fam: _Family, spec, t: np.ndarray):
-    """Family log likelihood and the gradient with respect to every branch length.
+def _sweep(fam: _Family, spec, t: np.ndarray) -> float:
+    """One coordinate sweep: replace every branch by its conditional optimum, in place.
 
-    Two traversals, not one per branch. A finite-difference gradient would cost one full pruning
-    per branch per optimiser step, which on a 40-branch family is the difference between a fit
-    that runs and one that does not.
+    Two traversals, not one per branch. The down pass gives each child's partial likelihood and
+    the up pass gives the leave-one-out partial above each parent, which between them are the
+    two sides of every branch -- so one pair of passes prices every branch in the family.
     """
     down, sent, total = _down(fam, spec, t)
-    grad = np.zeros(len(t))
     if down is None:
-        return -math.inf, grad
+        return -math.inf
     up = {fam.order[-1]: np.ones((fam.n_sites, _n_states()))}
     for node in reversed(fam.order):
         kids = fam.children[node]
@@ -463,84 +483,88 @@ def _loglik_and_grad(fam: _Family, spec, t: np.ndarray):
         for c in contrib:
             step = prefix[-1] * c
             if _rescale(step) == -math.inf:
-                return -math.inf, np.zeros(len(t))
+                return -math.inf
             prefix.append(step)
         suffix = [np.ones_like(contrib[0])]
         for c in reversed(contrib):
             step = suffix[-1] * c
             if _rescale(step) == -math.inf:
-                return -math.inf, np.zeros(len(t))
+                return -math.inf
             suffix.append(step)
         base = up[node] * _emit(fam, node)
         for i, child in enumerate(kids):
             above = base * prefix[i] * suffix[len(kids) - 1 - i]
             if _rescale(above) == -math.inf:
-                return -math.inf, np.zeros(len(t))
+                return -math.inf
             edge = fam.edge_index[(node, child)]
-            grad[edge] = _branch_gradient(above, down[child], t[edge], spec, fam.blocks,
-                                          fam.rate)
+            # Gauss-Seidel: the new length is used immediately, by the propagation just below
+            # and by every branch visited after this one. `down[child]` sits below the child
+            # and so does not depend on this branch at all, which is what makes each update
+            # exact rather than approximate.
+            t[edge] = _branch_optimum(above, down[child], spec, fam.blocks, fam.rate, t[edge])
             up[child] = _propagate(above, t[edge], spec, fam.blocks, fam.rate, transpose=True)
             if _rescale(up[child]) == -math.inf:
-                return -math.inf, np.zeros(len(t))
-    return total, grad
+                return -math.inf
+    return total
 
 
 def _fit_branches(fam: _Family, spec, x0: np.ndarray | None = None):
-    """Maximum-likelihood branch lengths for one family, **optimised in log space**.
+    """Maximum-likelihood branch lengths for one family, by **coordinate ascent**.
 
-    The parameterisation is not cosmetic and was measured. On the branch length itself,
-    L-BFGS-B stopped after one to three iterations on "relative reduction of f" at points whose
-    gradient was still 25 to 45 -- and the point it stopped at depended on where it started, so
-    a profile over omega came out non-monotone and a *constrained* fit could beat the free one.
-    The same family in log space converges in 11 to 13 iterations to the same optimum from every
-    start tried (0.02, 0.1, 0.25, 0.5 substitutions per codon), which is what makes the outer
-    objective a function of its arguments rather than of its history. Log space is necessary and
-    **not sufficient** -- see the restart loop below for the half that only a deep family shows.
+    One sweep is one down pass and one up pass -- the same two traversals a single gradient
+    evaluation costs -- during which every branch is replaced by its exact conditional optimum
+    (`_branch_optimum`). Sweeps repeat until a whole one buys less than `_FATOL`. Each update
+    can only raise the likelihood, so the sequence is monotone and the stopping rule is a
+    statement about the answer rather than about the optimiser's internal state.
 
-    For the same reason there is **no warm start** from the previous outer iterate. It made the
-    objective depend on the optimiser's path -- the inner fit began at a stationary point, stopped
-    immediately, and reported the previous iterate's likelihood for the current parameters.
+    **This replaced handing all the branches at once to L-BFGS-B, which failed in three ways
+    that each looked like success, and the last of which only a second machine could see.**
+
+    - It stopped after one to three iterations on "relative reduction of f" at points whose
+      gradient was still 25 to 45, and where it stopped depended on where it started. The
+      visible symptom was a fit with omega pinned at 1.0 **beating** the free fit, which is
+      impossible. Optimising ``log(t)`` fixed that much.
+    - ``ftol=0.0`` does not switch that stop off, which is what the previous version of this
+      docstring claimed. Scipy forwards it as ``factr = ftol / eps``, and at zero the test
+      becomes "did this step reduce f at all" -- which a line search that merely fails to make
+      progress also satisfies. Every value tried, 0.0 through 2.22e-9, stopped at the same
+      point; ``method="TNC"`` from the same start did not, which is what ruled the tolerance
+      out as the cause.
+    - Raising `MIN_BRANCH` from 1e-6 to 1e-4 made the remaining stall disappear **on one
+      machine**. On another BLAS the same 57-branch family stopped 1,429 log units short from a
+      start of 1.0, and the start it was meant to converge *to* was itself 866 log units worse
+      than that machine's. A quasi-Newton method in 57 dimensions was simply the wrong tool,
+      and every bound tuned to hide that was a measurement of the laptop.
+
+    None of it was visible on a family of three sequences, which is what the fixtures had.
     """
-    from scipy.optimize import minimize
-
     start = fam.init if x0 is None else np.clip(x0, MIN_BRANCH, MAX_BRANCH)
     if not len(start):
         return _down(fam, spec, start)[2], start
     if _loglik(fam, spec, start) == -math.inf and x0 is not None:
-        # The likelihood underflows at this start, so there is no gradient to follow and the
-        # optimiser would hand the start straight back. Fall through to the data-derived seed
-        # rather than reporting -inf, which would poison the panel's total silently.
+        # The likelihood underflows here, so the first sweep would have no partials to form its
+        # per-branch coefficients from and would hand the start straight back. Fall through to
+        # the data-derived seed rather than reporting -inf, which would poison the panel total
+        # silently.
         start = fam.init
-    if _loglik(fam, spec, start) == -math.inf:
-        raise ValueError(f"family {fam.clone_id!r} has no representable likelihood at its "
-                         f"starting branch lengths; it is too deep or too divergent to fit")
 
-    def objective(y):
-        t = np.exp(y)
-        value, grad = _loglik_and_grad(fam, spec, t)
+    t = np.array(start, dtype=float)
+    best = -math.inf
+    for _ in range(_MAX_SWEEPS):
+        _sweep(fam, spec, t)
+        value = _loglik(fam, spec, t)
         if value == -math.inf:
-            return math.inf, np.zeros(len(y))
-        return -value, -grad * t
-
-    # ``ftol=0`` does NOT disable L-BFGS-B's relative-reduction stop, which is what one would
-    # assume and what an earlier version of this comment claimed. Scipy passes it on as
-    # ``factr = ftol / eps``, and the Fortran then tests the decrease against ``factr * eps *
-    # max(|f|, 1)``; at zero that is the test "did this step reduce f at all", which a line
-    # search that merely fails to make progress also satisfies. Measured on a 57-branch family
-    # from a uniform start of 1.0 substitutions per codon: **one iteration, exit "CONVERGENCE:
-    # RELATIVE REDUCTION OF F", projected gradient still 14.5**. So the stop has to be handled
-    # where it can be seen -- restart from where it stopped, and keep restarting until a whole
-    # round buys less than `_FATOL`. On the same family that turns the 1.0 start from a 417
-    # log-unit error into the same optimum every other start reaches.
-    bounds = [(math.log(MIN_BRANCH), math.log(MAX_BRANCH))] * len(start)
-    y, best = np.log(start), math.inf
-    for _ in range(_MAX_RESTARTS):
-        res = minimize(objective, y, jac=True, method="L-BFGS-B", bounds=bounds,
-                       options={"ftol": 0.0, "gtol": 1e-8, "maxls": 50})
-        gain, best, y = best - res.fun, res.fun, np.asarray(res.x, dtype=float)
+            # Every sweep so far has only raised the likelihood, so this is the first point
+            # that is not representable -- which means the previous one is the answer, not an
+            # error. With no previous one there is nothing to report and the family is refused.
+            if best == -math.inf:
+                raise ValueError(f"family {fam.clone_id!r} has no representable likelihood at "
+                                 f"any branch lengths tried; it is too deep or too divergent")
+            break
+        gain, best = value - best, value
         if gain < _FATOL:
             break
-    return float(-best), np.exp(y)
+    return float(best), t
 
 
 def _loglik(fam: _Family, spec, t: np.ndarray) -> float:
@@ -847,10 +871,10 @@ def fit_codon_model(trees, *, partition: str = "region",
 #: only, and the likelihood stops distinguishing values.
 MIN_OMEGA = 1e-6
 
-#: How many times a branch-length fit may be restarted from where L-BFGS-B stopped. Six is far
-#: above the two that the deepest published family needs; it is a guard against looping, not a
-#: budget to spend.
-_MAX_RESTARTS = 6
+#: How many coordinate sweeps a branch-length fit may take. Each one can only raise the
+#: likelihood and the published panel's deepest family converges in well under ten; this is a
+#: guard against looping, not a budget to spend.
+_MAX_SWEEPS = 40
 
 #: Log-likelihood difference, in nats, below which two fits are the same fit. Two hundredths of
 #: a nat against the 1.92 that bounds a 95% likelihood interval.
