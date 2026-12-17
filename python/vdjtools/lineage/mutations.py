@@ -35,7 +35,7 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
-from .schema import GAP_CHARACTERS, UNAMBIGUOUS
+from .schema import GAP_CHARACTERS
 
 #: IMGT unique numbering, V region, in **nucleotides**, 1-based closed. Derived from the codon
 #: boundaries FR1 1-26, CDR1 27-38, FR2 39-55, CDR2 56-65, FR3 66-104, so a region break always
@@ -47,8 +47,10 @@ from .schema import GAP_CHARACTERS, UNAMBIGUOUS
 #: wrongly extended it to 351. CDR3 is not part of a V-region mask: a V alignment that reaches
 #: past 312 is reaching into the junction, which is a different object with a different germline
 #: question, and shazam keeps it in a separate ``IMGT_VDJ_BY_REGIONS`` of variable length.
-#: Re-verify with the recipe in SOURCES.md; nothing from shazam is vendored here (it is AGPL-3
-#: and this is GPL-3.0), so this constant is ours and the test pins it.
+#: Re-verify with the recipe in SOURCES.md. **Nothing from shazam is vendored here**: this
+#: package carries no third-party code or data, and shazam is AGPL-3 while vdjtools ships under
+#: the ISALGO LAB Academic and Non-Commercial Research License. The constant is ours, derived
+#: from the IMGT numbering, and the test pins the agreement.
 #:
 #: WARNING: this is the convention, not a measurement of the input. It is only correct for an
 #: IMGT-gapped alignment. An ungapped aligner's coordinates are its own and this map does not
@@ -84,6 +86,93 @@ def _aa_lookup() -> np.ndarray:
             for k, c in enumerate(bases):
                 out[i * 16 + j * 4 + k] = CODON_TABLE[a + b + c]
     return out
+
+
+#: Context width. Five is the published convention for SHM targeting models, and the centre
+#: (index 2) is the mutated base.
+KMER = 5
+KMER_CENTRE = KMER // 2
+
+
+def _kmer_table() -> np.ndarray:
+    """All ``4**KMER`` contexts as strings, indexed by their base-4 code."""
+    bases = "ACGT"
+    out = np.empty(4 ** KMER, dtype=f"<U{KMER}")
+    for code in range(4 ** KMER):
+        c, letters = code, []
+        for _ in range(KMER):
+            letters.append(bases[c & 3])
+            c >>= 2
+        out[code] = "".join(reversed(letters))
+    return out
+
+
+def _context_codes(gc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Base-4 code of the germline ``KMER`` centred on each position, and whether it is usable.
+
+    Vectorised over the whole matrix: one shift per offset, five in total, rather than a Python
+    loop per mutation. A context running off either end of the alignment, or spanning a gap or an
+    ambiguous germline base, is **not usable** -- it is excluded from numerator and denominator
+    alike rather than padded, because a padded context is a context that was never read.
+    """
+    n, width = gc.shape
+    usable = np.ones((n, width), dtype=bool)
+    code = np.zeros((n, width), dtype=np.int32)
+    for off in range(-KMER_CENTRE, KMER_CENTRE + 1):
+        shifted = np.full((n, width), 255, dtype=np.uint8)
+        if off < 0:
+            shifted[:, -off:] = gc[:, :off]
+        elif off > 0:
+            shifted[:, :-off] = gc[:, off:]
+        else:
+            shifted = gc
+        usable &= shifted < 4
+        code = code * 4 + np.where(shifted < 4, shifted, 0).astype(np.int32)
+    return code, usable
+
+
+#: Positional weight of each codon position in the base-4 codon code (p0 p1 p2 -> 16 4 1).
+_CODON_WEIGHT = np.array([16, 4, 1], dtype=np.int32)
+
+
+def _codon_arrays(gc: np.ndarray, width: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Germline codon code and amino acid **for every position**, plus whether it is usable.
+
+    Computed over the whole matrix rather than at the mutated positions only, because the
+    denominator needs it too: deciding whether a position *could* have mutated synonymously is
+    the same codon question as deciding whether it *did*.
+    """
+    start = (np.arange(width) // 3) * 3
+    whole = (start + 2) < width
+    g = [gc[:, np.minimum(start + k, width - 1)] for k in range(3)]
+    ok = whole[None, :] & (g[0] < 4) & (g[1] < 4) & (g[2] < 4)
+    code = (g[0].astype(np.int32) * 16 + g[1].astype(np.int32) * 4 + g[2].astype(np.int32))
+    code = np.where(ok, code, 0)
+    return code, _aa_lookup()[code], ok
+
+
+def _synonymous_alternatives(gc: np.ndarray, width: int) -> np.ndarray:
+    """How many of the three alternative bases are **synonymous** at each position (0-3).
+
+    This is the denominator a synonymous-only targeting fit needs. Counting synonymous mutations
+    against every callable position instead would divide by opportunities that could never have
+    produced one: a position where no synonymous substitution exists is a structural zero in the
+    numerator, and leaving it in the denominator drags the fitted rate of every context that
+    contains it toward zero for a reason that has nothing to do with targeting.
+    """
+    code, aa_germ, ok = _codon_arrays(gc, width)
+    weight = _CODON_WEIGHT[np.arange(width) % 3][None, :]
+    # Clamp the invalid-base sentinel (255) before any arithmetic. Left in, it makes `stripped`
+    # hugely negative and the codon lookup below indexes out of bounds -- and `ok` cannot save
+    # it, because the index happens before the mask is applied.
+    base = np.where(gc < 4, gc, 0).astype(np.int32)
+    stripped = np.where(ok, code - base * weight, 0)
+    aa = _aa_lookup()
+    n_syn = np.zeros(gc.shape, dtype=np.int8)
+    for b in range(4):
+        alt = stripped + b * weight
+        n_syn += (ok & (gc != b) & (aa[alt] == aa_germ)).astype(np.int8)
+    return n_syn
 
 
 def region_map(length: int, regions=IMGT_V_REGIONS) -> np.ndarray:
@@ -146,7 +235,8 @@ def profile(df: pl.DataFrame, *, source: str = "alignment", regions=IMGT_V_REGIO
                   "codon_n_mutations": pl.Int64, "rs_class": pl.String,
                   "context_5mer": pl.String}
     opp_schema = {"sequence_id": pl.String, "position": pl.Int64, "region": pl.String,
-                  "germline_base": pl.String, "callable": pl.Boolean, "mask_reason": pl.String}
+                  "germline_base": pl.String, "callable": pl.Boolean, "mask_reason": pl.String,
+                  "context_5mer": pl.String, "n_synonymous": pl.Int8}
     if df.height == 0:
         return {"mutations": pl.DataFrame(schema=mut_schema),
                 "opportunities": pl.DataFrame(schema=opp_schema)}
@@ -187,6 +277,9 @@ def profile(df: pl.DataFrame, *, source: str = "alignment", regions=IMGT_V_REGIO
     # numpy object arrays do not cross into polars; `.tolist()` hands over str/None directly.
     chars = np.array([chr(i) for i in range(256)], dtype="<U1")
     germ_char = np.where(gap | (gc == 255), None, chars[G])
+    ctx_code, ctx_ok = _context_codes(gc)
+    kmers = _kmer_table()
+    ctx_str = np.where(ctx_ok, kmers[ctx_code], None)
     opportunities = pl.DataFrame({
         "sequence_id": id_tiled.ravel().tolist(),
         "position": pos_tiled.ravel(),
@@ -194,6 +287,8 @@ def profile(df: pl.DataFrame, *, source: str = "alignment", regions=IMGT_V_REGIO
         "germline_base": germ_char.ravel().tolist(),
         "callable": is_callable.ravel(),
         "mask_reason": reason.ravel().tolist(),
+        "context_5mer": ctx_str.ravel().tolist(),
+        "n_synonymous": _synonymous_alternatives(gc, width).ravel(),
     }, schema=opp_schema)
 
     mut = is_callable & (oc != gc)
@@ -203,37 +298,26 @@ def profile(df: pl.DataFrame, *, source: str = "alignment", regions=IMGT_V_REGIO
 
     codon_index = cols // 3
     codon_position = cols % 3
-    start = codon_index * 3
     # Replacement/silent is decided per mutation INDEPENDENTLY: the germline codon with this one
     # position substituted. `codon_n_mutations` carries how many changes that codon actually
     # holds, so a consumer that wants a joint convention can regroup -- but the per-mutation
     # classification never silently depends on its neighbours.
-    ok_codon = (start + 2 < width)
-    g0, g1, g2 = (np.where(ok_codon, gc[rows, np.minimum(start + k, width - 1)], 255)
-                  for k in range(3))
-    good = ok_codon & (g0 < 4) & (g1 < 4) & (g2 < 4)
-    gcod = np.where(good, g0 * 16 + g1 * 4 + g2, 0)
-    sub = np.stack([g0, g1, g2])
-    sub[codon_position, np.arange(rows.size)] = oc[rows, cols]
-    mcod = np.where(good, sub[0] * 16 + sub[1] * 4 + sub[2], 0)
+    gcod_all, aa_germ_all, codon_ok = _codon_arrays(gc, width)
     aa = _aa_lookup()
-    rs = np.where(good, np.where(aa[gcod] == aa[mcod], "S", "R"), None).tolist()
+    good = codon_ok[rows, cols]
+    weight = _CODON_WEIGHT[codon_position]
+    stripped = gcod_all[rows, cols] - gc[rows, cols].astype(np.int32) * weight
+    mcod = stripped + oc[rows, cols].astype(np.int32) * weight
+    rs = np.where(good, np.where(aa_germ_all[rows, cols] == aa[mcod], "S", "R"), None).tolist()
 
-    per_codon = {}
-    for r, ci in zip(rows, codon_index):
-        per_codon[(r, ci)] = per_codon.get((r, ci), 0) + 1
-    n_in_codon = np.array([per_codon[(r, ci)] for r, ci in zip(rows, codon_index)])
+    # How many mutations share each (sequence, codon). `np.unique` over the stacked pair rather
+    # than a dict built one mutation at a time -- that dict was the last Python loop over data
+    # left in this function.
+    _, inverse, counts = np.unique(np.stack([rows, codon_index]), axis=1,
+                                   return_inverse=True, return_counts=True)
+    n_in_codon = counts[np.ravel(inverse)]
 
-    lo = np.clip(cols - 2, 0, width)
-    ctx = []
-    for r, c in zip(rows, cols):
-        if c < 2 or c + 3 > width:
-            ctx.append(None)
-            continue
-        window = G[r, c - 2:c + 3]
-        s = window.tobytes().decode("ascii")
-        ctx.append(s if set(s) <= UNAMBIGUOUS else None)
-    del lo
+    ctx = ctx_str[rows, cols].tolist()
 
     mutations = pl.DataFrame({
         "sequence_id": [ids[r] for r in rows],

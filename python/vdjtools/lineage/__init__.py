@@ -15,6 +15,12 @@ from __future__ import annotations
 
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
 from .schema import MASK_REASONS, STATUSES, manifest
+from .selection import expected_replacement, selection
+from .targeting import (MOTIFS, TargetingModel, fit_targeting, load_targeting, motif_contexts,
+                        motif_enrichment, targeting_weights)
 
 __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
-           "STATUSES", "MASK_REASONS", "manifest"]
+           "STATUSES", "MASK_REASONS", "manifest",
+           "TargetingModel", "fit_targeting", "load_targeting", "targeting_weights",
+           "motif_enrichment", "motif_contexts", "MOTIFS",
+           "selection", "expected_replacement"]

@@ -103,8 +103,9 @@ def test_context_is_null_when_the_window_holds_an_ambiguous_germline_base():
 
 
 #: The region extents read out of shazam's ``IMGT_V_BY_REGIONS`` on 2026-12-17 (seqLength 312).
-#: Transcribed here as literals rather than shipped as a fixture: shazam is AGPL-3 and vdjtools
-#: is GPL-3.0, so nothing of theirs is vendored. SOURCES.md records how to re-derive these.
+#: Transcribed here as literals rather than shipped as a fixture: this package takes no
+#: third-party code or data, and shazam is AGPL-3 against vdjtools' ISALGO LAB Academic and
+#: Non-Commercial license. SOURCES.md records how to re-derive these.
 SHAZAM_V_EXTENTS = (("fwr1", 1, 78), ("cdr1", 79, 114), ("fwr2", 115, 165),
                     ("cdr2", 166, 195), ("fwr3", 196, 312))
 
