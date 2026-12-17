@@ -1,6 +1,8 @@
 """Lineage trees: the topology, the reconstruction, and what it refuses to invent."""
 from __future__ import annotations
 
+import random
+
 import itertools
 
 import polars as pl
@@ -373,3 +375,40 @@ def test_malformed_newick_is_refused_with_a_reason(bad, match):
 def test_an_unknown_reroot_target_is_refused():
     with pytest.raises(ValueError, match="not a node"):
         from_newick("(a:1,b:1)r;", root="nosuch")
+
+
+@pytest.mark.parametrize("seed", [0, 1, 7, 23])
+def test_a_neighbour_joining_tree_of_a_real_size_assembles(seed):
+    """Regression: NJ broke on every family of ~16 or more sequences.
+
+    NJ numbers its internal nodes in join order, so once the tree is rooted at the germline a
+    parent's index is often higher than its child's. The edge list was emitted sorted by
+    parent index, which reaches a child before the parent whose depth it needs -- a KeyError,
+    found by running the builder over published families rather than over fixtures, because
+    the fixtures were all small enough that the two orders coincided.
+    """
+    rng = random.Random(seed)
+    base = "ACGTTGCAACGGTTACCAGTGACATCGGATTACCGGATCA" * 3
+    seqs = []
+    for _ in range(16):
+        s = list(base)
+        for _ in range(rng.randint(1, 6)):
+            p = rng.randrange(len(s))
+            s[p] = rng.choice([b for b in "ACGT" if b != s[p]])
+        seqs.append("".join(s))
+    tree = lineage_tree(seqs, base, ids=[f"s{i}" for i in range(16)], clone_id="X",
+                        method="nj")
+    assert tree.nodes["depth"].null_count() == 0
+    assert tree.nodes["distance_from_root"].null_count() == 0
+    # And the edge table reads top-down, which every consumer assumes.
+    seen = {tree.root}
+    for parent, child in zip(tree.edges["parent"], tree.edges["child"]):
+        assert parent in seen
+        seen.add(child)
+
+
+def test_an_edge_list_that_is_not_one_rooted_tree_is_refused():
+    from vdjtools.lineage.trees import _assemble
+    with pytest.raises(ValueError, match="not reachable from the root"):
+        _assemble(["AC", "AG", "AT"], ["germline", "a", "b"], [(0, 1, 1)], "X", "mst",
+                  observed=[False, True, True])

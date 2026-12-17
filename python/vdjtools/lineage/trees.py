@@ -179,11 +179,28 @@ def lineage_tree(sequences, germline: str, *, ids=None, clone_id: str = "",
 
 
 def _assemble(all_seqs, labels, oriented, clone_id, method, observed) -> LineageTree:
+    # Walk the edges from the root rather than trusting the order they arrive in. Taking them
+    # as given cost a KeyError on every neighbour-joining tree of ~16 or more sequences: NJ
+    # numbers its internal nodes in join order, so once the tree is rooted at the germline a
+    # parent's index is often HIGHER than its child's, and an edge list sorted by parent
+    # reaches a child before the parent whose depth it needs.
+    kids: dict[int, list[tuple[int, int]]] = {}
+    for p, c, w in oriented:
+        kids.setdefault(p, []).append((c, w))
     depth = {0: 0}
     dist = {0: 0}
-    for p, c, w in oriented:
-        depth[c] = depth[p] + 1
-        dist[c] = dist[p] + w
+    queue = [0]
+    while queue:
+        node = queue.pop(0)
+        for c, w in kids.get(node, ()):
+            depth[c] = depth[node] + 1
+            dist[c] = dist[node] + w
+            queue.append(c)
+    if len(depth) != len(labels):
+        unreachable = [labels[i] for i in range(len(labels)) if i not in depth]
+        raise ValueError(
+            f"{len(unreachable)} node(s) are not reachable from the root: {unreachable[:3]}; "
+            "the edge list does not describe one rooted tree")
     nodes = pl.DataFrame({
         "node_id": labels,
         "sequence": all_seqs,
@@ -334,13 +351,22 @@ def _nj_tree(all_seqs: list[str], labels: list[str], clone_id: str) -> LineageTr
 
     present = sorted(children)
     index = {node: i for i, node in enumerate(present)}
+    depth_of, queue = {0: 0}, [0]
+    while queue:
+        node = queue.pop(0)
+        for kid in children.get(node, ()):
+            depth_of[index[kid]] = depth_of.get(index[node], 0) + 1
+            queue.append(kid)
+    depth_of[index[0]] = 0
     oriented = []
     for parent, kids in children.items():
         for kid in kids:
             dist = sum(1 for x, y in zip(seq_of[parent], seq_of[kid])
                        if x != y and x in "ACGT" and y in "ACGT")
             oriented.append((index[parent], index[kid], dist))
-    oriented.sort(key=lambda e: (e[0], e[1]))
+    # Breadth-first from the root, so the edge list reads top-down. _assemble no longer
+    # depends on that, but a parent-before-child edge table is what every consumer expects.
+    oriented.sort(key=lambda e: (depth_of[e[0]], e[0], e[1]))
     assert width == len(seq_of[present[-1]]), "reconstructed sequence changed length"
     return _assemble([seq_of[n] for n in present], [label_of[n] for n in present],
                      oriented, clone_id, "nj",

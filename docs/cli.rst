@@ -393,6 +393,17 @@ hypermutation rather than one clonotype.
        ``--column`` chooses a weighted frequency; ``--events`` also writes how many times each
        substitution arose on the tree.
 
+   * - ``export``
+     - Trees as auditable tables plus one Graphviz drawing and its legend. Writes
+       ``nodes.tsv``, ``edges.tsv``, ``membership.tsv`` and, with ``--annotate``,
+       ``annotations.tsv``. ``--view`` picks ``topology`` or ``phylogram`` and the DOT says
+       which in its own caption; ``--collapse`` folds uniform clades and records every one in
+       ``collapsed.tsv``; ``--image`` renders a vector file with Graphviz. ``--out-dir``
+       is where all of that lands. ``--node-label`` is ``none`` (uniform readable circles,
+       the default) or ``id`` (each node's sequence ids written into it, which only reads on
+       a small tree). ``--max-nodes`` is the size above which a tree is refused rather than
+       cropped.
+
    * - ``genotype``
      - Positions that look like a germline allele difference rather than hypermutation.
        ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
@@ -414,6 +425,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage compartment clones.tsv --label tissue --compartments blood,tumour -o occ.tsv
    vdjtools lineage persistence clones.tsv --label timepoint --order d0,d14,d28 -o pers.tsv
    vdjtools lineage spectrum  clones.tsv --bins 20 --per-clone --events ev.tsv -o sfs.tsv
+   vdjtools lineage export    clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell
