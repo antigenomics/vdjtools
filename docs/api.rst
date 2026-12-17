@@ -577,6 +577,57 @@ Single-cell interop (``vdjtools.sc``)
 
 Single-cell AIRR Cell / 10x paired-chain interop: contig ingestion, chain resolution and pairing, doublet / mispairing QC, cluster evaluation, and bridges to scirpy, dandelion and scRepertoire. See :doc:`singlecell` for the narrative guide.
 
+``vdjtools.lineage.mutations``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Per-position SHM profile: mutations, callable opportunities, R/S classification, 5-mer context.
+
+.. automodule:: vdjtools.lineage.mutations
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.targeting``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+5-mer mutability and substitution models, and hotspot/coldspot motif enrichment.
+
+.. automodule:: vdjtools.lineage.targeting
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.selection``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Selection strength as log odds of replacement against the targeting expectation.
+
+.. automodule:: vdjtools.lineage.selection
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.families``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Clonal family inference by bucket-and-threshold single linkage.
+
+.. automodule:: vdjtools.lineage.families
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+``vdjtools.lineage.schema``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Column contract, status and mask vocabularies, and the run manifest.
+
+.. automodule:: vdjtools.lineage.schema
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+
 ``vdjtools.sc.read``
 ~~~~~~~~~~~~~~~~~~~~
 

@@ -1926,3 +1926,138 @@ def calibrate_selection(
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2)+"\n")
     typer.echo(str(out))
+
+
+lineage_app = typer.Typer(
+    no_args_is_help=True,
+    help="B-cell lineage: SHM profiles, targeting models, selection, clonal families.\n\n"
+         "Every command reads an AIRR table. The SHM commands need IMGT-gapped "
+         "`sequence_alignment` and `germline_alignment` columns; `families` needs only "
+         "`junction_nt`, `v_call` and `j_call`.",
+)
+app.add_typer(lineage_app, name="lineage")
+
+
+def _read_airr_flat(path: Path, n_rows: Optional[int]) -> pl.DataFrame:
+    """Read an AIRR TSV/Parquet without collapsing. Lineage work is per sequence.
+
+    Deliberately NOT `io.read`: that collapses duplicate (v_call, j_call, junction) rows into
+    clonotypes, which is right for repertoire statistics and wrong here -- two sequences with
+    the same junction and different mutations are two observations of hypermutation, and
+    collapsing them discards exactly the signal these commands measure.
+    """
+    if path.suffix.lower() in (".parquet", ".pq"):
+        df = pl.read_parquet(path)
+        return df.head(n_rows) if n_rows else df
+    return pl.read_csv(path, separator="\t", infer_schema_length=0, n_rows=n_rows)
+
+
+@lineage_app.command("profile")
+def lineage_profile(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Output path (TSV/Parquet)."),
+    summary: bool = typer.Option(True, help="Emit the per-sequence summary rather than every "
+                                            "mutation."),
+    max_position: Optional[int] = typer.Option(None, help="Truncate at this alignment position; "
+                                                          "312 is the end of the IMGT V region."),
+    n_rows: Optional[int] = typer.Option(None, help="Read only the first N rows."),
+) -> None:
+    """Per-position SHM profile: mutations, callable opportunities, R/S classification."""
+    from vdjtools.lineage import profile, profile_summary
+    tables = profile(_read_airr_flat(path, n_rows), max_position=max_position)
+    _write(profile_summary(tables) if summary else tables["mutations"], out)
+
+
+@lineage_app.command("motifs")
+def lineage_motifs(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    synonymous_only: bool = typer.Option(False, help="Count only synonymous mutations, which "
+                                                     "carry the least selection."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Hotspot and coldspot motif enrichment against a flat positional expectation."""
+    from vdjtools.lineage import motif_enrichment, profile
+    _write(motif_enrichment(profile(_read_airr_flat(path, n_rows)),
+                            synonymous_only=synonymous_only), out)
+
+
+@lineage_app.command("targeting")
+def lineage_targeting(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Mutability table out."),
+    substitution_out: Optional[Path] = typer.Option(None, help="Substitution table out."),
+    synonymous_only: bool = typer.Option(True, help="Fit from synonymous mutations only."),
+    weight_denominator: bool = typer.Option(
+        True, help="Weight each position's opportunity by how many of its three substitutions "
+                   "would be silent. Off reproduces the unweighted published estimator."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Fit a 5-mer targeting model (mutability and substitution) from synonymous mutations."""
+    from vdjtools.lineage import fit_targeting, profile
+    model = fit_targeting(profile(_read_airr_flat(path, n_rows)),
+                          synonymous_only=synonymous_only,
+                          weight_denominator=weight_denominator)
+    _info(f"fitted {model.source} on {model.n_mutations} mutations; "
+          f"{model.coverage():.1%} of 5-mer contexts covered")
+    _write(model.mutability, out)
+    if substitution_out is not None:
+        _write(model.substitution, substitution_out)
+
+
+@lineage_app.command("selection")
+def lineage_selection(
+    path: Path = typer.Argument(..., help="AIRR table with alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    targeting: Optional[Path] = typer.Option(
+        None, help="Mutability TSV from `lineage targeting`, fitted on a SEPARATE panel. "
+                   "Without one the expectation is flat, which reverses the sign of the CDR "
+                   "signal -- see the docs."),
+    by: str = typer.Option("region", help="Comma-separated grouping columns, or '' for the "
+                                          "whole table."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Selection strength as log odds of replacement against the targeting expectation."""
+    from vdjtools.lineage import load_targeting, profile, selection
+    model = load_targeting(str(targeting)) if targeting else None
+    keys = tuple(k for k in by.split(",") if k)
+    if model is None:
+        _info("no targeting model given: the expectation is flat and every region will look "
+              "purifying. Fit one with `vdjtools lineage targeting` on a separate panel.")
+    _write(selection(profile(_read_airr_flat(path, n_rows)), model=model, by=keys), out)
+
+
+@lineage_app.command("families")
+def lineage_families(
+    path: Path = typer.Argument(..., help="AIRR table with junction_nt, v_call, j_call."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    threshold: float = typer.Option(0.15, help="Junction distance as a FRACTION of junction "
+                                               "length. Choose it from `lineage distances`."),
+    bucket_by: str = typer.Option("v_call,j_call", help="Comma-separated bucket columns; "
+                                                        "junction length is always added."),
+    distances: bool = typer.Option(False, "--distances", help="Emit nearest-neighbour distances "
+                                                              "instead of a partition."),
+    full: bool = typer.Option(False, "--full", help="Keep every input column. Off by default "
+                                                    "because the alignment columns are each "
+                                                    "longer than the rest of the row."),
+    max_bucket: int = typer.Option(50_000, help="Refuse a bucket larger than this; the "
+                                                "comparison is quadratic in bucket size."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Assign clonal families by bucket-and-threshold single linkage."""
+    from vdjtools.lineage import clonal_families, distance_to_nearest
+    df = _read_airr_flat(path, n_rows)
+    buckets = tuple(b for b in bucket_by.split(",") if b)
+    if distances:
+        res = distance_to_nearest(df, bucket_by=buckets)
+        _write(res if full else res.select(
+            [c for c in ("sequence_id", "v_call", "j_call", "distance_to_nearest")
+             if c in res.columns]), out)
+        return
+    res = clonal_families(df, threshold=threshold, bucket_by=buckets, max_bucket=max_bucket)
+    _info(f"{res['clone_id'].n_unique()} families over {res.height} sequences "
+          f"(largest {res['clone_size'].max()})")
+    if not full:
+        keep = ["sequence_id", *buckets, "clone_id", "clone_size", "junction_threshold"]
+        res = res.select([c for c in dict.fromkeys(keep) if c in res.columns])
+    _write(res, out)

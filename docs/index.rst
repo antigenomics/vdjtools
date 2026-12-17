@@ -269,6 +269,7 @@ Choose a documentation path
    features
    signature
    model
+   lineage
    singlecell
 
 .. toctree::

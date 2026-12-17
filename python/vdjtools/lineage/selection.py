@@ -20,15 +20,39 @@ records, 24,667 mutations over the 312-nt V region, grouped by region. Against a
 expectation -- every callable position equally likely to mutate -- every region comes out
 negative, CDRs included:
 
-====== ========= ========= ================== ==================
-region observed R observed S flat sigma        targeting sigma
-====== ========= ========= ================== ==================
-cdr1   1,898     715       -0.353             **+0.638**
-cdr2   3,728     1,032     -0.019             **+0.736**
-fwr1   2,078     2,042     -0.912             -0.456
-fwr2   1,453     1,653     -1.431             -0.770
-fwr3   6,263     3,801     -0.758             +0.031
-====== ========= ========= ================== ==================
+.. list-table::
+   :header-rows: 1
+
+   * - region
+     - observed R
+     - observed S
+     - flat sigma
+     - targeting sigma
+   * - cdr1
+     - 1,898
+     - 715
+     - -0.353
+     - **+0.638**
+   * - cdr2
+     - 3,728
+     - 1,032
+     - -0.019
+     - **+0.736**
+   * - fwr1
+     - 2,078
+     - 2,042
+     - -0.912
+     - -0.456
+   * - fwr2
+     - 1,453
+     - 1,653
+     - -1.431
+     - -0.770
+   * - fwr3
+     - 6,263
+     - 3,801
+     - -0.758
+     - +0.031
 
 Once the targeting expectation is taken out, the canonical pattern appears: both CDRs positively
 selected (95% intervals +0.552 to +0.724 and +0.667 to +0.805, neither touching zero), both of
