@@ -2360,6 +2360,56 @@ def lineage_export(
         _info(f"rendered → {image}")
 
 
+@lineage_app.command("candidates")
+def lineage_candidates(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignment columns and "
+                                          "the nucleotide junction."),
+    out_dir: Path = typer.Option(..., "--out-dir", "-o", help="Directory for the candidate "
+                                                              "table and the discriminating "
+                                                              "residues."),
+    include: str = typer.Option("observed,family_consensus,inferred_ancestor", "--include",
+                                help="Comma-separated candidate sources to emit. Use "
+                                     "`observed` alone for a search database containing no "
+                                     "hypotheses."),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`. Only `nj` "
+                                           "produces inferred ancestors; on `mst` every node "
+                                           "is an observed sequence."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    junction_column: str = typer.Option("junction", "--junction", help="Nucleotide junction, "
+                                                                       "anchors included. It "
+                                                                       "fixes every residue "
+                                                                       "coordinate."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Emit antibody candidates for proteomic identification, plus what separates them.
+
+    Writes `candidates.parquet` -- Parquet because `region_ids` is one list per residue and a
+    TSV cell cannot hold it -- and `discriminating.tsv`, the residues at which a family's
+    candidates differ in amino acid. A synonymous difference separates nothing a mass
+    spectrometer can see, so that table is in residues, not nucleotides.
+
+    Every row carries `candidate_source`, and no count of reads, molecules or cells crosses
+    into the table: repertoire weight is not protein abundance.
+    """
+    from vdjtools.lineage import candidates, discriminating_residues, family_trees
+    sources = tuple(s.strip() for s in include.split(",") if s.strip())
+    df = _read_airr_flat(path, n_rows)
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    frame = candidates(trees, df, include=sources, junction_column=junction_column)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _write(frame, out_dir / "candidates.parquet")
+    separating = discriminating_residues(frame)
+    _write(separating, out_dir / "discriminating.tsv")
+    counts = frame.group_by("candidate_source").len().sort("candidate_source")
+    _info(f"{len(trees)} families, {frame.height} candidates "
+          f"({', '.join(f'{r[0]} {r[1]}' for r in counts.iter_rows())}); "
+          f"{separating['residue'].n_unique() if separating.height else 0} discriminating "
+          "residues")
+
+
 @lineage_app.command("genotype")
 def lineage_genotype(
     path: Path = typer.Argument(..., help="AIRR table with alignment columns and gene calls."),

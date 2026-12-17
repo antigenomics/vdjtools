@@ -686,6 +686,103 @@ sampled blood" against "blood was not sampled" — see :ref:`lineage-occupancy`,
 carries those as data.
 
 
+.. _lineage-candidates:
+
+Candidates for a mass spectrum, and what could tell them apart
+---------------------------------------------------------------
+
+`vdjaqp <https://github.com/antigenomics/vdjaqp>`_ links LC-MS/MS antibody peptides to
+repertoire candidates, competing shared peptide observations across them. Its candidates are
+independent sequences, and two facts about B cells make that the wrong unit in two different
+directions. :func:`~vdjtools.lineage.candidates` emits a candidate table from a lineage result
+in that software's own contract; it changes nothing on the scoring side, and the dependency
+stays one-way.
+
+**A clonal family is an identifiability class.** Tryptic peptides cover part of V, so two
+members differing only outside the covered peptides cannot be told apart by the evidence,
+however good the search is. Competing them divides one observation between hypotheses the data
+cannot separate. :func:`~vdjtools.lineage.discriminating_residues` says which residues *could*
+separate them:
+
+.. code-block:: python
+
+   from vdjtools.lineage import candidates, discriminating_residues, family_trees, read_lineage
+
+   df = read_lineage("clones.tsv")
+   trees = family_trees(df, method="nj")
+   frame = candidates(trees, df)
+   separating = discriminating_residues(frame)
+
+**It answers in amino acids, and that is the whole point.** A synonymous nucleotide difference
+separates nothing a mass spectrometer can see, so the nucleotide answer
+(:func:`~vdjtools.lineage.discriminating_positions`) overstates what the evidence can resolve.
+``X`` and ``*`` are absence of a call rather than a twenty-first state, so a residue where one
+candidate is uncalled and the rest agree separates nobody.
+
+Measured on 182 published IGH lineage families (983 sequences, 628 distinct observed
+candidates, 123 families with two or more of them): **1,193 nucleotide positions separate
+family members, and 565 amino-acid residues do** -- a factor of 2.11. Ninety-nine families are
+separable in nucleotide and **ninety** in protein, so nine families (21 candidates) differ
+only synonymously and are one identity class for any mass spectrum, however good the search
+is. None of the 565 lies in the junction, because a family shares its junction by
+construction; they sit in fwr1 (162), fwr3 (117), fwr4 (137), cdr1 (47), fwr2 (51) and
+cdr2 (51).
+
+**The secreted antibody need not be in the repertoire.** A plasma cell may be absent from the
+sampled compartment, so the sequence explaining a spectrum can be an unobserved member of an
+observed lineage. Every row carries ``candidate_source``:
+
+======================  ================================================================
+``candidate_source``    what it is
+======================  ================================================================
+``observed``            a sequence that was read
+``family_consensus``    the per-position consensus of the family's observed sequences
+``inferred_ancestor``   a reconstructed internal node; only ``method="nj"`` produces any
+======================  ================================================================
+
+An inferred ancestor is a hypothesis. Emitting it as a candidate is legitimate; crediting
+peptide evidence to it as though it were observed is not, which is why the two are never
+blended into one status and why ``include=("observed",)`` builds a search database containing
+no hypotheses at all.
+
+What the emitter refuses
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+**No abundance.** Reads, UMIs and cells are not protein abundance, and no count of any kind
+crosses into the candidate table — not even the number of records that collapsed onto a node,
+which reads like a weight the moment it sits beside a scored candidate.
+:func:`~vdjtools.lineage.membership` is where weights live, joinable on ``node_id``.
+
+**No germline fill.** A reconstructed state parsimony could not decide translates to ``X``,
+which the scorer's alphabet skips rather than guesses, and never to the germline's residue.
+Such a candidate reports no ``nt_seq`` either: there is no coding sequence to report and none
+is invented.
+
+**No constant stub and no isotype on a hypothesis.** A candidate runs V through J and stops, so
+no residue is ever labelled ``constant``; ``c_name`` is null for every candidate that is not an
+observation, following the rule that an ancestral node carries a reconstructed sequence and no
+isotype, no count and no cell.
+
+**No silent skip.** A family whose alignment cannot support residue coordinates is refused **by
+name** — an out-of-frame junction, an insertion relative to germline, a junction that is not at
+the IMGT position, or a numbering that is not codon-aligned. A candidate missing from a search
+database is a true antibody that cannot be identified, with nothing anywhere saying why.
+
+.. warning::
+
+   ``clone_id`` means two different things on the two sides of this boundary. In the emitted
+   table it is the **candidate** identity, which the contract requires to be unique over the
+   whole table; everywhere else in :mod:`vdjtools.lineage` it is the **family**. The family
+   travels as ``lineage_family_id`` so nothing downstream has to parse an id to recover it.
+
+The contract is an IMGT-gapped-alignment contract, and the emitter checks that rather than
+assuming it: every observed row must satisfy ``sequence_alignment[309:309 + junction_length] ==
+junction``, which is what makes the junction's residue coordinates derivable at all. Region
+labels inside the junction come from the family's **own germline alignment** — a real base
+there is V- or J-templated, a placeholder is the non-templated core — rather than from a
+recombination model.
+
+
 Command line
 ------------
 
@@ -705,6 +802,7 @@ Command line
        --order d0,d14,d28 -o persistence.tsv
    vdjtools lineage spectrum   clones.tsv --bins 20 --per-clone -o spectrum.tsv
    vdjtools lineage export     clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
+   vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.

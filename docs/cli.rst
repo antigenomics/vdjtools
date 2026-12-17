@@ -411,6 +411,19 @@ hypermutation rather than one clonotype.
        a small tree). ``--max-nodes`` is the size above which a tree is refused rather than
        cropped.
 
+   * - ``candidates``
+     - Antibody candidates for proteomic identification, in the
+       `vdjaqp <https://github.com/antigenomics/vdjaqp>`_ candidate-table contract, plus the
+       residues at which a family's candidates differ in **amino acid** -- a synonymous
+       difference separates nothing a mass spectrometer can see. ``--out-dir`` takes
+       ``candidates.parquet`` (Parquet because ``region_ids`` is one list per residue) and
+       ``discriminating.tsv``. ``--include`` is a comma-separated subset of ``observed``,
+       ``family_consensus`` and ``inferred_ancestor``; ``observed`` alone gives a search
+       database containing no hypotheses. ``--method`` and ``--min-size`` are as in ``trees``
+       (only ``nj`` produces inferred ancestors), ``--clone-column`` names the family column
+       and ``--junction`` the nucleotide junction that fixes every residue coordinate. No
+       count of reads, molecules or cells crosses into the table.
+
    * - ``genotype``
      - Positions that look like a germline allele difference rather than hypermutation.
        ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
@@ -433,6 +446,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage persistence clones.tsv --label timepoint --order d0,d14,d28 -o pers.tsv
    vdjtools lineage spectrum  clones.tsv --bins 20 --per-clone --events ev.tsv -o sfs.tsv
    vdjtools lineage export    clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
+   vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell
