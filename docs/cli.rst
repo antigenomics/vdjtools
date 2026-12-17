@@ -326,6 +326,58 @@ Subcommands for building, fitting, auditing and comparing models. Full walkthrou
    vdjtools model compare TRB:olga-legacy TRB:isalgo --by gene --dot diff.pdf
    vdjtools model loglik seqs.tsv TRB:isalgo
 
+B-cell lineage
+--------------
+
+``lineage`` -- five subcommands
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Somatic hypermutation, targeting, selection and clonal families; see :doc:`lineage` for the
+methods and what each number does and does not mean. Every command reads an AIRR table
+**directly**, without the clonotype collapsing :func:`vdjtools.io.read` applies, because two
+sequences sharing a junction but differing in V-region mutations are two observations of
+hypermutation rather than one clonotype.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Subcommand
+     - What it does
+   * - ``profile``
+     - Per-sequence SHM summary. ``--no-summary`` emits one row per mutation instead;
+       ``--max-position`` truncates the alignment (312 ends the IMGT V region).
+   * - ``motifs``
+     - Hotspot and coldspot motif enrichment against a flat positional expectation.
+       ``--synonymous-only`` restricts to silent mutations (``--no-synonymous-only``, the
+       default, counts them all).
+   * - ``targeting``
+     - Fit a 5-mer mutability model. ``--substitution-out`` additionally writes the
+       substitution profile. ``--synonymous-only`` / ``--no-synonymous-only`` choose the
+       numerator; ``--weight-denominator`` / ``--no-weight-denominator`` choose the
+       denominator, the latter reproducing the unweighted published estimator.
+   * - ``selection``
+     - Log odds of replacement against the targeting expectation. ``--targeting`` supplies a
+       mutability table fitted on a **separate** panel; ``--by`` is a comma-separated grouping
+       (empty means the whole table).
+   * - ``families``
+     - Clonal families by bucket-and-threshold single linkage. ``--threshold`` is a fraction
+       of junction length; ``--bucket-by`` sets the bucket columns (junction length is always
+       added); ``--distances`` emits nearest-neighbour distances instead of a partition;
+       ``--full`` keeps every input column; ``--max-bucket`` refuses a bucket whose quadratic
+       comparison would be too large.
+
+``--n-rows`` on every one of them reads only the first N rows, for a quick look at a large file.
+
+.. code-block:: bash
+
+   vdjtools lineage profile   airr.tsv --max-position 312 -o shm.tsv
+   vdjtools lineage motifs    airr.tsv -o motifs.tsv
+   vdjtools lineage targeting reference.tsv -o mutability.tsv --substitution-out sub.tsv
+   vdjtools lineage selection airr.tsv --targeting mutability.tsv --by region -o sel.tsv
+   vdjtools lineage families  airr.tsv --distances -o distances.tsv
+   vdjtools lineage families  airr.tsv --threshold 0.12 --bucket-by v_call,j_call -o fam.tsv
+
 Single cell
 -----------
 
