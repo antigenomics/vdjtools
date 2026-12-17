@@ -367,6 +367,36 @@ def ancestral(tree: LineageTree) -> pl.DataFrame:
                "reconstructed": pl.Boolean, "n_ambiguous": pl.Int64})
 
 
+def node_observations(node_id: str) -> list[str]:
+    """The observation ids that collapsed onto one node.
+
+    :func:`lineage_tree` merges identical sequences onto a single node and names it by joining
+    their ids with ``|``. Splitting that name back is the only way to reach the observations
+    behind a node, so the convention lives here rather than being re-implemented by every
+    caller that needs it.
+    """
+    return node_id.split("|")
+
+
+def node_labels(tree: LineageTree, by_observation: dict[str, str]) -> dict[str, str]:
+    """One discrete label per node, omitting the nodes whose observations disagree.
+
+    For parsimony, a node needs at most one state, and a node whose merged observations came
+    from two compartments has no single one. Leaving it out is what lets Fitch resolve it at
+    least cost instead of forcing an arbitrary choice.
+
+    **This is the wrong resolution for occupancy**, where the same node genuinely belongs to
+    both -- see :func:`vdjtools.lineage.compartment.compartment_summary`, which reads the
+    observations directly for that reason.
+    """
+    out: dict[str, str] = {}
+    for node in tree.nodes["node_id"].to_list():
+        seen = {by_observation.get(obs) for obs in node_observations(node)} - {None}
+        if len(seen) == 1:
+            out[node] = seen.pop()
+    return out
+
+
 def switch_count(tree: LineageTree, labels: dict[str, str]) -> pl.DataFrame:
     """Minimum number of label changes along the tree, by Fitch parsimony on the label.
 

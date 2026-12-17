@@ -365,6 +365,80 @@ How the trees and switch counts compare against published lineage trees is recor
 :mod:`vdjtools.lineage.trees`.
 
 
+.. _lineage-occupancy:
+
+Compartment occupancy and persistence
+-------------------------------------
+
+The switch count says how often a lineage changed compartment. It does not say *which*
+compartments it occupies, how much of it sits in each, or whether a compartment was even
+sampled. :func:`~vdjtools.lineage.compartment_summary` answers those, one row per family and
+compartment:
+
+.. code-block:: python
+
+   from vdjtools.lineage import compartment_summary, family_trees
+
+   trees = family_trees(df, method="mst")
+   compartment_summary(list(trees.values()), labels,
+                       compartments=["blood", "tumour", "lymph"])
+
+``labels`` maps a ``sequence_id`` to its compartment. The columns split into three groups:
+how much (``n_observations``, ``n_nodes``, ``occupancy``), where in the tree (``min_depth``,
+``max_depth``, ``mean_depth``, ``min_distance_from_root``, ``n_tip_nodes``,
+``n_internal_nodes``) and how much is shared (``n_shared_nodes``).
+
+**A node several observations collapsed onto belongs to every compartment they came from.** One
+sequence seen in blood and in tumour is the tumour-blood observation, not a conflict to resolve
+to a single label, so it is counted under both and ``n_shared_nodes`` says how many such nodes
+there are. :func:`~vdjtools.lineage.node_labels`, which parsimony uses, makes the opposite
+choice on purpose: a Fitch state must be single-valued.
+
+.. important::
+
+   **"Not found in a compartment we sampled" and "a compartment we never sampled" are different
+   values in the ``status`` column**, not a difference the reader is expected to reconstruct
+   from which rows happen to be absent.
+
+   ========================  ==========================================================
+   ``status``                meaning
+   ========================  ==========================================================
+   ``observed``              at least one observation of this family carries it
+   ``not_detected``          it was sampled here and nothing came back
+   ``not_sampled``           it was not sampled here
+   ``availability_unknown``  no design was declared, so neither of the two above
+   ========================  ==========================================================
+
+   The counts and ``occupancy`` are **null** rather than ``0`` for the last two. A zero there
+   is a measurement nobody made. Passing ``compartments=`` declares what the design sampled;
+   ``sampled={clone_id: [...]}`` refines it per family for a cohort whose donors were not all
+   sampled alike, and a family it does not mention is refused rather than assumed.
+
+Persistence needs the sampling **order**, and it has no default:
+
+.. code-block:: python
+
+   from vdjtools.lineage import persistence
+
+   persistence(list(trees.values()), timepoints, order=["d0", "d14", "d28"])
+
+``span`` is the number of ordered samples from the first occupied to the last inclusive, and
+``contiguous`` says whether every sample in between was occupied — a family absent from the
+middle sample is a real pattern, and a span alone hides it. A label outside ``order`` raises
+rather than being dropped, because dropping it would silently shorten a span. With fewer than
+two timepoints the rows carry ``not_identifiable_from_design`` and the trajectory columns are
+null.
+
+.. warning::
+
+   **Nothing here reports a direction, an elapsed time or a migration.** Depth in a tree is
+   ancestry, not geography: a compartment near the trunk may simply be the one that was
+   sampled more deeply, and a compartment that was never sampled leaves no node at all. Ordered
+   samples establish that a family was present at two times; they do not say what happened in
+   between, and read weight is not cell count on either date. These are refusals, not gaps — the
+   API returns no such column and ``persistence`` cannot be called without an explicit order.
+
+
 Command line
 ------------
 
@@ -378,6 +452,10 @@ Command line
    vdjtools lineage families   airr.tsv --threshold auto -o families.tsv
    vdjtools lineage trees      clones.tsv --method nj --newick trees.nwk -o edges.tsv
    vdjtools lineage switches   clones.tsv --label tissue -o switches.tsv
+   vdjtools lineage compartment clones.tsv --label tissue \
+       --compartments blood,tumour -o occupancy.tsv
+   vdjtools lineage persistence clones.tsv --label timepoint \
+       --order d0,d14,d28 -o persistence.tsv
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.

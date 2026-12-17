@@ -2126,26 +2126,80 @@ def lineage_switches(
     A count, not a test: it says what the tree requires, not whether that is more or fewer
     switches than chance would give.
     """
-    from vdjtools.lineage import family_trees, switch_count
+    from vdjtools.lineage import family_trees, node_labels, switch_count
     df = _read_airr_flat(path, n_rows)
     if label_column not in df.columns:
         raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
     trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
     by_id = dict(zip(df["sequence_id"].to_list(), df[label_column].to_list()))
-    frames = []
-    for tree in trees.values():
-        # A node id is the pipe-joined list of the observations that collapsed onto it; a node
-        # whose observations disagree about the label has no single label and stays unlabelled,
-        # which parsimony is free to resolve at least cost.
-        labels = {}
-        for node in tree.nodes["node_id"].to_list():
-            seen = {by_id.get(part) for part in node.split("|")} - {None}
-            if len(seen) == 1:
-                labels[node] = seen.pop()
-        frames.append(switch_count(tree, labels))
+    frames = [switch_count(tree, node_labels(tree, by_id)) for tree in trees.values()]
     _write(pl.concat(frames) if frames else pl.DataFrame(
         schema={"clone_id": pl.String, "n_switches": pl.Int64, "n_labelled": pl.Int64,
                 "n_nodes": pl.Int64, "n_states": pl.Int64}), out)
+
+
+@lineage_app.command("compartment")
+def lineage_compartment(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a label."),
+    label_column: str = typer.Option(..., "--label", help="Per-sequence compartment, tissue or "
+                                                          "specimen column."),
+    compartments: Optional[str] = typer.Option(
+        None, "--compartments", help="Comma-separated compartments the design SAMPLED. Declaring "
+                                     "them is what makes an absence 'not_detected'; without it "
+                                     "an absence is 'availability_unknown', because nothing in "
+                                     "the table says the compartment was looked for."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this; 1 keeps singletons."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Per-family occupancy of each compartment, with availability and depth in the tree.
+
+    Reports where each compartment sits in the topology and how many nodes it shares with
+    another. It reports no direction and no timing: a cross-sectional tree cannot establish
+    either, whatever the depths look like.
+    """
+    from vdjtools.lineage import compartment_summary, family_trees
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    declared = [c.strip() for c in compartments.split(",")] if compartments else None
+    labels = {k: v for k, v in zip(df["sequence_id"].to_list(), df[label_column].to_list())
+              if v is not None}
+    res = compartment_summary(list(trees.values()), labels, compartments=declared)
+    _write(res, out)
+
+
+@lineage_app.command("persistence")
+def lineage_persistence(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a timepoint."),
+    label_column: str = typer.Option(..., "--label", help="Per-sequence timepoint column."),
+    order: str = typer.Option(..., "--order", help="Comma-separated timepoints in SAMPLING "
+                                                   "order. Required: timepoint names sort "
+                                                   "alphabetically, not chronologically, so no "
+                                                   "order is inferred from the data."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this; 1 keeps singletons."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Which ordered samples each family spans, given the ordering explicitly.
+
+    A family absent from a middle sample is reported as non-contiguous rather than smoothed
+    into its span. No rate, direction or elapsed time is derived from the ordering.
+    """
+    from vdjtools.lineage import family_trees, persistence
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    labels = {k: v for k, v in zip(df["sequence_id"].to_list(), df[label_column].to_list())
+              if v is not None}
+    _write(persistence(list(trees.values()), labels,
+                       order=[t.strip() for t in order.split(",")]), out)
 
 
 @lineage_app.command("genotype")

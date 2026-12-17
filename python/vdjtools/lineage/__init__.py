@@ -13,6 +13,8 @@ exists for never build a tree at all.
 """
 from __future__ import annotations
 
+from .compartment import (OCCUPANCY_STATUS, PERSISTENCE_STATUS,
+                          compartment_summary, persistence)
 from .families import (AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHOLD, auto_threshold,
                        clonal_families, distance_to_nearest, gene_of, mutation_frequency)
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
@@ -24,7 +26,8 @@ from .selection import expected_replacement, selection
 from .targeting import (MOTIFS, TargetingModel, fit_targeting, load_targeting, motif_contexts,
                         motif_enrichment, targeting_weights)
 from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_positions,
-                    family_trees, from_newick, lineage_tree, switch_count, to_dot, to_newick)
+                    family_trees, from_newick, lineage_tree, node_labels, node_observations,
+                    switch_count, to_dot, to_newick)
 
 __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",
@@ -35,6 +38,9 @@ __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V
            "auto_threshold", "mutation_frequency", "AUTO_OFFSET", "AUTO_BOUNDS",
            "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
            "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT",
+           "node_labels", "node_observations",
+           "compartment_summary", "persistence", "OCCUPANCY_STATUS",
+           "PERSISTENCE_STATUS",
            "read_lineage", "genotype_candidates", "apply_genotype_mask",
            "alignment_report", "REQUIRED_COLUMNS", "GENOTYPE_FREQUENCY",
            "GENOTYPE_MIN_OBSERVATIONS"]
