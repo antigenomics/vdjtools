@@ -224,13 +224,60 @@ def test_a_missing_junction_column_is_named_rather_than_discovered_downstream():
         candidates(trees, df.drop("junction"))
 
 
-def test_members_disagreeing_about_the_junction_are_refused():
+def _with_mutated_junction(df, who="m2", at=10, keep_column_consistent=True):
+    """``who``'s alignment carries a substitution inside the junction, as SHM would leave it."""
+    align = df.filter(pl.col("sequence_id") == who)["sequence_alignment"][0]
+    pos = JUNCTION_START + at
+    swapped = "C" if align[pos] != "C" else "A"
+    alt = align[:pos] + swapped + align[pos + 1:]
+    junction = alt[JUNCTION_START:JUNCTION_START + len(JUNCTION)]
+    pick = pl.col("sequence_id") == who
+    out = df.with_columns(
+        pl.when(pick).then(pl.lit(alt)).otherwise(pl.col("sequence_alignment"))
+        .alias("sequence_alignment"))
+    if keep_column_consistent:
+        out = out.with_columns(
+            pl.when(pick).then(pl.lit(junction)).otherwise(pl.col("junction")).alias("junction"))
+    return out
+
+
+def test_a_member_whose_junction_is_mutated_is_accepted():
+    """A clone shares its junction LENGTH, not its junction sequence.
+
+    Hypermutation reaches the junction like anywhere else, and `clonal_families` joins members
+    whose junctions differ by up to the threshold -- so requiring one junction sequence made
+    this function unable to consume its own package's clonal assignment at any non-zero
+    threshold. It refused the published example database at family 'C19'.
+    """
+    df = _with_mutated_junction(frame(MEMBERS))
+    assert df["junction"].n_unique() == 2
+    out = candidates(family_trees(df, method="mst", min_size=2), df)
+    assert out.height > 0
+    # Each candidate carries its OWN junction, which is what a mass spectrum would be searched
+    # against -- not the family's.
+    assert out["cdr3_seq"].n_unique() > 1
+
+
+def test_members_disagreeing_about_the_junction_length_are_refused():
     df = frame(MEMBERS)
     df = df.with_columns(pl.when(pl.col("sequence_id") == "m2")
-                         .then(pl.lit(JUNCTION[:-3] + "TTT")).otherwise(pl.col("junction"))
+                         .then(pl.lit(JUNCTION + "TTT")).otherwise(pl.col("junction"))
                          .alias("junction"))
     trees = family_trees(df, method="mst", min_size=2)
-    with pytest.raises(ValueError, match="distinct junction"):
+    with pytest.raises(ValueError, match="distinct junction lengths"):
+        candidates(trees, df)
+
+
+def test_a_junction_column_contradicting_its_own_alignment_is_refused():
+    """The register check is what says the alignment really is IMGT-gapped.
+
+    Same length, so the length guard cannot see it: the column simply does not match what sits
+    at IMGT position 313 of that member's own alignment, and every coordinate derived from the
+    alignment would be wrong with nothing saying so.
+    """
+    df = _with_mutated_junction(frame(MEMBERS), keep_column_consistent=False)
+    trees = family_trees(df, method="mst", min_size=2)
+    with pytest.raises(ValueError, match="IMGT position"):
         candidates(trees, df)
 
 

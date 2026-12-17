@@ -37,6 +37,32 @@ correspond, because every mutation is read off by comparing them position by pos
    of the sequence's length, so feeding one where the other is meant shifts every call.
 
 
+One germline per family
+-----------------------
+
+:func:`~vdjtools.lineage.family_trees` refuses a family whose rows disagree about the germline,
+and it is right to: picking one of several germlines is a decision about the data rather than an
+implementation detail. But the per-sequence germline an aligner writes is built from *that
+sequence's* own V/D/J calls, and those vary within a real family -- an allele call flips on a few
+heavily mutated reads and the clone ends up with two germlines differing at a handful of
+positions. :func:`~vdjtools.lineage.clone_germline` is the step that resolves it, so that the
+documented path does not refuse its own output:
+
+.. code-block:: python
+
+   from vdjtools.lineage import clonal_families, clone_germline, family_trees
+
+   clones = clone_germline(clonal_families(df, threshold="auto"))
+   trees = family_trees(clones, method="mst")
+
+The germline carried by the most rows wins, ties going to the lexicographically smallest so the
+result does not depend on row order. ``germline_variants`` records how many distinct germlines
+the family carried and ``germline_resolved`` whether this changed anything, so a family that
+needed resolving stays visible rather than being quietly normalised. Germlines of **different
+lengths** are refused by name: the alignment columns are in register position by position, so
+substituting one of another length would shift every mutation call in those rows.
+
+
 Mutation profiles
 -----------------
 
@@ -833,6 +859,52 @@ junction``, which is what makes the junction's residue coordinates derivable at 
 labels inside the junction come from the family's **own germline alignment** — a real base
 there is V- or J-templated, a placeholder is the non-templated core — rather than from a
 recombination model.
+
+
+.. _lineage-coverage:
+
+What this covers, and what it does not
+--------------------------------------
+
+The methods here are implemented from the published literature rather than ported from any
+existing package, so the mapping onto the tools a reader may already know is worth stating
+plainly. Established side tools were used as sanity checks only.
+
+================================================  ==========================================
+Published capability                              Here
+================================================  ==========================================
+Read annotation, alignment and germline assembly  ``arda`` (a dependency, not reimplemented)
+Clonal partitioning by junction similarity        :func:`~vdjtools.lineage.clonal_families`
+Choosing the partition threshold from the data    :func:`~vdjtools.lineage.auto_threshold`
+Distance to nearest neighbour                     :func:`~vdjtools.lineage.distance_to_nearest`
+One germline per clone                            :func:`~vdjtools.lineage.clone_germline`
+Observed mutation counts and opportunities        :func:`~vdjtools.lineage.profile`
+Expected replacement frequency                    :func:`~vdjtools.lineage.expected_replacement`
+5-mer hypermutation targeting model               :func:`~vdjtools.lineage.fit_targeting`
+Selection as a log-odds ratio against targeting   :func:`~vdjtools.lineage.selection`
+Selection as omega, codon substitution model      :func:`~vdjtools.lineage.fit_codon_model`
+Lineage trees and ancestral reconstruction        :func:`~vdjtools.lineage.family_trees`
+Individual genotype from the data                 :func:`~vdjtools.lineage.genotype_candidates`
+Mutation spectra over a family                    :func:`~vdjtools.lineage.site_spectrum`
+Compartment occupancy and persistence             :func:`~vdjtools.lineage.compartment_summary`
+================================================  ==========================================
+
+Three things published elsewhere are **deliberately absent**, and each refusal is the same one:
+
+* **No null model is chosen for you.** :func:`~vdjtools.lineage.switch_count` counts parsimony
+  switches and stops there; it is explicitly not a test against a permuted or randomised null.
+  Which null is appropriate depends on the question, and building one in would make that choice
+  invisible. The same applies to date-randomisation tests of measurable evolution.
+* **No novel-allele discovery.** :func:`~vdjtools.lineage.genotype_candidates` finds positions an
+  individual carries that the reference lacks, which is what the mutation denominator needs.
+  Proposing a new allele for a germline database is annotation work and belongs to ``arda``.
+* **No hypermutation simulator.** A targeting model fitted here can be sampled from by a caller,
+  but no simulator ships, because a simulated panel validated against the model that generated it
+  measures nothing.
+
+And one thing is absent because it is not ours: nothing wraps a GPL binary. The codon likelihood
+in :ref:`lineage-omega` is implemented here for that reason, and the package carries no
+third-party code.
 
 
 Command line

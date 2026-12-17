@@ -382,8 +382,10 @@ hypermutation rather than one clonotype.
      - Clonal families by bucket-and-threshold single linkage. ``--threshold`` is a fraction
        of junction length; ``--bucket-by`` sets the bucket columns (junction length is always
        added); ``--distances`` emits nearest-neighbour distances instead of a partition;
-       ``--full`` keeps every input column; ``--max-bucket`` refuses a bucket whose quadratic
-       comparison would be too large.
+       ``--full`` keeps every input column; ``--resolve-germline`` (on by default) gives each
+       family the germline most of its rows carry, so the output can be built into trees --
+       ``--no-resolve-germline`` keeps the per-sequence germlines; ``--max-bucket`` refuses a
+       bucket whose quadratic comparison would be too large.
 
    * - ``trees``
      - Germline-rooted lineage tree per family, as an edge table. ``--method`` picks ``mst``

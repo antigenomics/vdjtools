@@ -54,7 +54,7 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
-from .mutations import IMGT_V_LENGTH, IMGT_V_REGIONS
+from .mutations import IMGT_V_LENGTH, IMGT_V_REGIONS, _CODE, _aa_lookup
 from .schema import GAP_CHARACTERS
 from .trees import LineageTree, consensus, discriminating_positions, node_observations
 
@@ -102,24 +102,24 @@ _SCHEMA = {
 def _translate(nt: str) -> str:
     """Translate in frame 0, resolving an ambiguity only when every codon it allows agrees.
 
+    The genetic code comes from `mutations._aa_lookup`, which is the one place in this package
+    that reads arda's table -- a second reader is a second thing that can drift.
+
     A reconstructed ancestor carries IUPAC codes wherever parsimony left a position undecided,
     and most of those are still determinate at the protein level -- a ``CTN`` is a leucine
     whichever base it is. Where they are not, the residue is ``X``: the scorer's alphabet skips
     it rather than guessing, which is the outcome an undecided ancestral state should have.
     """
-    from arda.refbuild.translate import CODON_TABLE
-
+    aa = _aa_lookup()
     out = []
     for i in range(0, len(nt) - len(nt) % 3, 3):
         codon = nt[i:i + 3]
-        if codon[0] in "ACGT" and codon[1] in "ACGT" and codon[2] in "ACGT":
-            out.append(CODON_TABLE[codon])
-            continue
         opts = [_IUPAC_BASES.get(c) for c in codon]
         if any(o is None for o in opts):
             out.append("X")
             continue
-        seen = {CODON_TABLE[a + b + c] for a in opts[0] for b in opts[1] for c in opts[2]}
+        seen = {aa[_CODE[ord(x)] * 16 + _CODE[ord(y)] * 4 + _CODE[ord(z)]]
+                for x in opts[0] for y in opts[1] for z in opts[2]}
         out.append(seen.pop() if len(seen) == 1 else "X")
     return "".join(out)
 
@@ -318,17 +318,30 @@ def candidates(trees, df: pl.DataFrame, *, include=CANDIDATE_SOURCES,
             raise ValueError(
                 f"family {family!r}: none of its node ids appear in {id_column!r}; the frame "
                 "passed here is not the one the trees were built from")
-        junctions = {r[junction_column] for r in members if r[junction_column]}
-        if len(junctions) != 1:
+        # A clone shares its junction LENGTH, not its junction sequence: hypermutation reaches
+        # the junction like anywhere else, and `clonal_families` joins members whose junctions
+        # differ by up to the threshold. Requiring one sequence here made this function unable
+        # to consume its own package's clonal assignment at any non-zero threshold -- it refused
+        # the published example database at family 'C19'. Each candidate carries its own
+        # junction, which is also the right answer for a mass spectrum: the peptide that will be
+        # searched for is the candidate's, not the family's.
+        lengths = {len(r[junction_column]) for r in members if r[junction_column]}
+        if len(lengths) != 1:
             raise ValueError(
-                f"family {family!r}: {len(junctions)} distinct junction lengths/sequences among "
-                "its members. Members of one family share a junction length by construction, so "
-                "this is an upstream assignment problem rather than something to resolve here")
-        junction = junctions.pop()
+                f"family {family!r}: {len(lengths)} distinct junction lengths among its members "
+                f"{sorted(lengths)}. Members of one family share a junction length by "
+                "construction, so this is an upstream assignment problem rather than something "
+                "to resolve here")
+        jlen = lengths.pop()
         germline = tree.sequences()[tree.root]
-        jend = JUNCTION_START + len(junction)
+        jend = JUNCTION_START + jlen
+        # Still an alignment-register check, and still the reason it exists: each node must
+        # carry ITS OWN junction at IMGT position 313, which is what says the alignment really
+        # is IMGT-gapped and every coordinate derived from it is meaningful.
+        junction_of = {r[id_column]: r[junction_column] for r in members if r[junction_column]}
         bad = [node for node, seq in observed_nodes
-               if seq[JUNCTION_START:jend] != junction]
+               if any(seq[JUNCTION_START:jend] != junction_of[o]
+                      for o in node_observations(node) if o in junction_of)]
         if bad:
             raise ValueError(
                 f"family {family!r}: {len(bad)} node(s) do not carry {junction_column!r} at "
@@ -367,7 +380,7 @@ def candidates(trees, df: pl.DataFrame, *, include=CANDIDATE_SOURCES,
             for node, seq in inferred_nodes:
                 record(f"{family}|{node}", "inferred_ancestor", seq, node, renamed, False)
         if spec:
-            rows.extend(_family_frame(family, germline, len(junction), spec, tree.method,
+            rows.extend(_family_frame(family, germline, jlen, spec, tree.method,
                                       calls, locus))
 
     if not rows:

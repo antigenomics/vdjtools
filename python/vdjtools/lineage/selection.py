@@ -71,6 +71,7 @@ import math
 
 import polars as pl
 
+from .mutations import check_tables
 from .targeting import TargetingModel, fingerprint
 
 #: Any mutation at a position is one of three substitutions, so the share of them that change
@@ -132,6 +133,7 @@ def selection(tables: dict[str, pl.DataFrame], *, model: TargetingModel | None =
     than an arbitrary large number; its counts are still reported, so the group is visible as a
     group rather than vanishing from the table.
     """
+    check_tables(tables, "selection")
     mutations = tables["mutations"]
     if model is not None and not allow_circular and model.fitted_on:
         if model.fitted_on == fingerprint(tables["opportunities"]):

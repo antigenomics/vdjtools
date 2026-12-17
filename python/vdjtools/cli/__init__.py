@@ -2124,10 +2124,17 @@ def lineage_families(
                                                     "longer than the rest of the row."),
     max_bucket: int = typer.Option(50_000, help="Refuse a bucket larger than this; the "
                                                 "comparison is quadratic in bucket size."),
+    resolve_germline: bool = typer.Option(True, "--resolve-germline/--no-resolve-germline",
+                                          help="Give each family one germline, the one most of "
+                                               "its rows carry, so `lineage trees` can build "
+                                               "from this output. Members of a real family "
+                                               "disagree when an allele call flips on a few "
+                                               "mutated reads. Needs germline_alignment."),
     n_rows: Optional[int] = typer.Option(None),
 ) -> None:
     """Assign clonal families by bucket-and-threshold single linkage."""
-    from vdjtools.lineage import clonal_families, distance_to_nearest, mutation_frequency
+    from vdjtools.lineage import (clonal_families, clone_germline, distance_to_nearest,
+                                  mutation_frequency)
     df = _read_airr_flat(path, n_rows)
     buckets = tuple(b for b in bucket_by.split(",") if b)
     if distances:
@@ -2144,8 +2151,14 @@ def lineage_families(
               f"{mutation_frequency(df):.4f}")
     _info(f"{res['clone_id'].n_unique()} families over {res.height} sequences "
           f"(largest {res['clone_size'].max()})")
+    if resolve_germline and "germline_alignment" in res.columns:
+        res = clone_germline(res)
+        mixed = res.filter(pl.col("germline_resolved"))["clone_id"].n_unique()
+        _info(f"{mixed} famil{'y' if mixed == 1 else 'ies'} carried more than one germline; "
+              "each now uses the one most of its rows carry")
     if not full:
-        keep = ["sequence_id", *buckets, "clone_id", "clone_size", "junction_threshold"]
+        keep = ["sequence_id", *buckets, "clone_id", "clone_size", "junction_threshold",
+                "germline_variants"]
         res = res.select([c for c in dict.fromkeys(keep) if c in res.columns])
     _write(res, out)
 

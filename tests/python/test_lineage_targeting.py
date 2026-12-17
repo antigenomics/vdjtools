@@ -233,3 +233,27 @@ def test_a_published_table_marking_missing_contexts_na_reads_as_null(tmp_path):
     model = load_targeting(str(path), name="published")
     assert model.mutability["mutability"].null_count() == 1
     assert model.weights() == {"AAAAA": pytest.approx(0.0018), "AAAAG": pytest.approx(0.0021)}
+
+
+def test_passing_a_frame_instead_of_profile_tables_is_refused_by_name():
+    """The argument is `profile`'s dict, and the old failure named a column nobody asked for.
+
+    Indexing a DataFrame with ``"mutations"`` raises ``ColumnNotFoundError: "mutations" not
+    found``, which reads as a schema problem in the caller's own data rather than a wrong
+    argument. Found by calling the public API end to end as a new user would.
+    """
+    from vdjtools.lineage.mutations import profile_summary
+    from vdjtools.lineage.read import apply_genotype_mask, genotype_candidates
+    from vdjtools.lineage.selection import selection
+    from vdjtools.lineage.targeting import motif_enrichment
+
+    df = pl.DataFrame({"sequence_id": ["a"], "sequence_alignment": ["ACG"],
+                       "germline_alignment": ["ACG"]})
+    one = {"mutations": df}                       # a dict, but not a profile result
+    for fn in (fit_targeting, motif_enrichment, profile_summary, selection,
+               genotype_candidates):
+        for bad in (df, one):
+            with pytest.raises(TypeError, match="lineage.profile"):
+                fn(bad)
+    with pytest.raises(TypeError, match="lineage.profile"):
+        apply_genotype_mask(df, df, calls=df)

@@ -20,6 +20,7 @@ Check the installed version and CLI help before using version-dependent options.
 | Project onto a fitted vsig corpus | `vsig`, `vsig_cohort`, `Corpus` | [Signatures](https://docs.isalgo.dev/vdjtools/signature.html) |
 | Pgen, generation, model fitting or selection mass | `vdjtools.model` | [Models](https://docs.isalgo.dev/vdjtools/model.html) |
 | Paired receptors, 10x, AIRR cells or interop | `vdjtools.sc` | [Single cells](https://docs.isalgo.dev/vdjtools/singlecell.html) |
+| Clonal families, lineage trees, SHM targeting or selection | `vdjtools.lineage` | [B-cell lineages](https://docs.isalgo.dev/vdjtools/lineage.html) |
 
 Use the [API reference](https://docs.isalgo.dev/vdjtools/api.html) for import paths
 and signatures, and [CLI reference](https://docs.isalgo.dev/vdjtools/cli.html) for flags.

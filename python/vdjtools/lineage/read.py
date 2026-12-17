@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import polars as pl
 
+from .mutations import check_tables
 from .schema import GAP_CHARACTERS
 
 #: What any alignment-based lineage computation needs before it can start.
@@ -126,6 +127,7 @@ def genotype_candidates(tables: dict[str, pl.DataFrame], *, calls: pl.DataFrame 
     """
     if not 0 < min_frequency <= 1:
         raise ValueError(f"min_frequency must be in (0, 1], got {min_frequency}")
+    check_tables(tables, "genotype_candidates")
     mut, opp = tables["mutations"], tables["opportunities"]
     counted = "clones" if clone_column else "sequences"
     group = [allele_column] + ([subject_column] if subject_column else [])
@@ -179,6 +181,7 @@ def apply_genotype_mask(tables: dict[str, pl.DataFrame], candidates: pl.DataFram
     opportunity row stays, marked not callable with ``mask_reason="germline_genotype"``, so the
     count of what was gated is still readable off the table afterwards.
     """
+    check_tables(tables, "apply_genotype_mask")
     if candidates.height == 0:
         return tables
     group = [allele_column] + ([subject_column] if subject_column else [])

@@ -389,6 +389,24 @@ def branch_profile(trees, *, regions=IMGT_V_REGIONS,
             for name, table in tables.items()}
 
 
+def check_tables(tables, caller: str) -> None:
+    """Refuse anything that is not a `profile` result, by name.
+
+    Every function here that takes ``tables`` indexes it with ``"mutations"``, and indexing a
+    DataFrame with that raises ``ColumnNotFoundError: "mutations" not found`` -- which names a
+    column nobody asked for and reads as a schema problem in the caller's own data rather than
+    a wrong argument. Passing the frame instead of ``profile(frame)`` is the obvious mistake
+    this API invites, so it gets a sentence that says what to do.
+    """
+    if isinstance(tables, dict) and {"mutations", "opportunities"} <= set(tables):
+        return
+    got = (f"a frame with columns {list(tables.columns)}" if isinstance(tables, pl.DataFrame)
+           else type(tables).__name__)
+    raise TypeError(f"{caller} takes the dict that lineage.profile() returns, with 'mutations' "
+                    f"and 'opportunities' frames in it; got {got}. Call profile(df) first and "
+                    "pass its result.")
+
+
 def profile_summary(tables: dict[str, pl.DataFrame], *,
                     by: tuple[str, ...] = ("sequence_id",)) -> pl.DataFrame:
     """Counts and denominators per group, with replacement/silent kept apart.
@@ -396,6 +414,7 @@ def profile_summary(tables: dict[str, pl.DataFrame], *,
     ``mu_freq`` is ``n_mutations / n_callable``. It is ``null``, never 0, when nothing was
     callable: a sequence with no usable position is not an unmutated sequence.
     """
+    check_tables(tables, "profile_summary")
     opp = tables["opportunities"]
     mut = tables["mutations"]
     keys = list(by)

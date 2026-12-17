@@ -4,7 +4,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from vdjtools.lineage.families import clonal_families, distance_to_nearest, gene_of
+from vdjtools.lineage.families import (clonal_families, clone_germline,
+                                       distance_to_nearest, gene_of)
 
 
 def frame(rows):
@@ -241,3 +242,73 @@ def test_clonal_families_takes_auto_and_records_what_it_applied():
 def test_an_unknown_threshold_string_is_refused():
     with pytest.raises(ValueError, match="fraction or 'auto'"):
         clonal_families(_frame_at(30), threshold="valley")
+
+
+def test_a_standard_airr_junction_column_is_accepted():
+    """AIRR calls it ``junction``; this package's schema calls it ``junction_nt``.
+
+    `read_lineage` keeps the column names a file came with, so demanding the internal spelling
+    made the default argument wrong for standard AIRR input -- the published example database
+    carries ``junction`` and nothing else, and `clonal_families` refused the very files it
+    exists to read. Found by running the public API end to end over that database rather than
+    over a fixture written to this package's own schema.
+    """
+    rows = {
+        "sequence_id": ["a", "b", "c"],
+        "v_call": ["IGHV1-2*01"] * 3,
+        "j_call": ["IGHJ4*02"] * 3,
+        "junction": ["TGTGCGAGAGGGTTT", "TGTGCGAGAGGGTTT", "TGTAAAAAACCCGGG"],
+    }
+    airr = pl.DataFrame(rows)
+    out = clonal_families(airr, threshold=0.2)
+    assert out["clone_id"][0] == out["clone_id"][1]
+    assert out["clone_id"][2] != out["clone_id"][0]
+
+    renamed = airr.rename({"junction": "junction_nt"})
+    assert (clonal_families(renamed, threshold=0.2)["clone_id"].to_list()
+            == out["clone_id"].to_list())
+    near = distance_to_nearest(airr)["distance_to_nearest"].to_list()
+    assert near[0] == 0.0 and near[1] == 0.0 and near[2] > 0.5
+
+
+def test_one_germline_per_clone_makes_a_family_buildable():
+    """The documented path could refuse its own output, and this is what closes it.
+
+    `clonal_families` buckets on V gene, J gene and junction length, so two rows calling
+    different *alleles* of one gene land in the same clone with different per-sequence
+    germlines -- and `family_trees` refuses exactly that, correctly. Found by running
+    read -> clonal_families -> family_trees over the published example database, where it
+    stopped at clone 'C50'.
+    """
+    from vdjtools.lineage.trees import family_trees
+
+    df = pl.DataFrame({
+        "sequence_id": ["a", "b", "c"],
+        "clone_id": ["C1", "C1", "C1"],
+        "sequence_alignment": ["ACGTACGTAC", "ACGTACGTAG", "ACGTACGTAT"],
+        "germline_alignment": ["ACGTACGTAC", "ACGTACGTAC", "ACGTACGTAA"],
+    })
+    with pytest.raises(ValueError, match="distinct germline"):
+        family_trees(df)
+
+    fixed = clone_germline(df)
+    assert fixed["germline_alignment"].to_list() == ["ACGTACGTAC"] * 3   # the majority wins
+    assert fixed["germline_variants"].to_list() == [2, 2, 2]
+    assert fixed["germline_resolved"].to_list() == [True, True, True]
+    assert len(family_trees(fixed)) == 1
+
+    # A family that never disagreed is reported as such rather than silently normalised.
+    agreed = clone_germline(df.with_columns(pl.lit("ACGTACGTAC").alias("germline_alignment")))
+    assert agreed["germline_variants"].to_list() == [1, 1, 1]
+    assert agreed["germline_resolved"].to_list() == [False, False, False]
+
+
+def test_germlines_of_different_lengths_are_refused_by_name():
+    """Substituting a germline of another length would shift every mutation call in those rows."""
+    df = pl.DataFrame({
+        "sequence_id": ["a", "b"],
+        "clone_id": ["C1", "C1"],
+        "germline_alignment": ["ACGTACGTAC", "ACGTACGT"],
+    })
+    with pytest.raises(ValueError, match="different lengths"):
+        clone_germline(df)

@@ -21,7 +21,7 @@ from .compartment import (OCCUPANCY_STATUS, PERSISTENCE_STATUS,
                           compartment_summary, persistence)
 from .export import (PALETTE, STATE_SOURCES, UNKNOWN_COLOUR, collapse_subtrees, edge_table,
                      membership, node_annotations, node_table, render, to_graphviz)
-from .families import (AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHOLD, auto_threshold,
+from .families import (clone_germline, AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHOLD, auto_threshold,
                        clonal_families, distance_to_nearest, gene_of, mutation_frequency)
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, branch_profile, profile,
                         profile_summary, region_map)
@@ -45,7 +45,7 @@ __all__ = ["branch_profile",
            "motif_enrichment", "motif_contexts", "MOTIFS",
            "selection", "expected_replacement",
            "site_spectrum", "spectrum_bins", "mrca_sequences", "branch_events", "ROOTS",
-           "clonal_families", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD",
+           "clonal_families", "clone_germline", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD",
            "auto_threshold", "mutation_frequency", "AUTO_OFFSET", "AUTO_BOUNDS",
            "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
            "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT",

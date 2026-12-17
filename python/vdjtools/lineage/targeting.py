@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import polars as pl
 
-from .mutations import KMER, KMER_CENTRE, _kmer_table
+from .mutations import KMER, KMER_CENTRE, _kmer_table, check_tables
 
 #: IUPAC degenerate codes, expanded. Only the ones the SHM motif literature uses.
 IUPAC = {"A": "A", "C": "C", "G": "G", "T": "T",
@@ -179,6 +179,7 @@ def fit_targeting(tables: dict[str, pl.DataFrame], *, name: str = "fitted",
     mutation rate gives expected counts directly. A model is therefore only comparable with
     another fitted under the same convention; ``source`` records which.
     """
+    check_tables(tables, "fit_targeting")
     mutations, opportunities = tables["mutations"], tables["opportunities"]
     opp = opportunities.filter(pl.col("callable") & pl.col("context_5mer").is_not_null())
     mut = mutations.filter(pl.col("context_5mer").is_not_null())
@@ -280,6 +281,7 @@ def motif_enrichment(tables: dict[str, pl.DataFrame], motifs=MOTIFS, *,
     this against a targeting-model expectation instead would measure how well that model already
     captures the motif, which is a different question and not the one this answers.
     """
+    check_tables(tables, "motif_enrichment")
     mutations, opportunities = tables["mutations"], tables["opportunities"]
     opp = opportunities.filter(pl.col("callable") & pl.col("context_5mer").is_not_null())
     mut = mutations.filter(pl.col("context_5mer").is_not_null())

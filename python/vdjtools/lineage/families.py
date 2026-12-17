@@ -55,6 +55,8 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
+from .trees import _distance_blocks, _matrix
+
 #: Default junction-distance threshold, as a fraction of junction length. A starting point for
 #: the valley of the bimodal distribution :func:`distance_to_nearest` draws, NOT a recommendation
 #: -- the valley moves with locus, depth and cohort, which is why that function exists.
@@ -91,7 +93,33 @@ def gene_of(call: pl.Expr) -> pl.Expr:
     return call.str.split(",").list.first().str.split("*").list.first()
 
 
+def _resolve_key(df: pl.DataFrame, key: str) -> str:
+    """The frame's own spelling of ``key``, through `io.read`'s AIRR alias table.
+
+    A file read by :func:`~vdjtools.lineage.read_lineage` keeps the column names it came with,
+    and the AIRR Rearrangement standard calls the nucleotide junction ``junction`` where this
+    package's schema calls it ``junction_nt``. Demanding the internal name made the default
+    argument wrong for standard AIRR input: the published example database carries ``junction``
+    and nothing else, so `clonal_families` refused the very files it exists to read.
+
+    The alias table is `io.read`'s, not a second copy. That module already decides what counts
+    as a junction column, including the IMGT ``cdr3``/``cdr3_nt`` spellings whose anchors are
+    excluded, and two tables disagreeing about that is a bug waiting for a file nobody has yet.
+    """
+    if key in df.columns:
+        return key
+    from ..io.read import _AIRR_ALIASES
+
+    for canonical, spellings in _AIRR_ALIASES.items():
+        if key == canonical or key in spellings:
+            for name in spellings:
+                if name in df.columns:
+                    return name
+    return key
+
+
 def _bucket_frame(df: pl.DataFrame, key: str, bucket_by: tuple[str, ...]) -> pl.DataFrame:
+    key = _resolve_key(df, key)
     missing = [c for c in (*REQUIRED[:1], key, *(b for b in bucket_by if b in REQUIRED))
                if c not in df.columns]
     if missing:
@@ -116,15 +144,10 @@ def _pair_rows(seqs: list[str], max_mismatch: int, chunk: int = 256):
     array is the thing that makes a large bucket fail, and a chunk bounds it to ``chunk x n x L``
     whatever the bucket's size. Only the upper triangle is examined, so each pair is seen once.
     """
-    n = len(seqs)
-    if n < 2:
+    if len(seqs) < 2:
         return np.empty(0, np.int64), np.empty(0, np.int64)
-    width = len(seqs[0])
-    m = np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(n, width)
     ii, jj = [], []
-    for start in range(0, n, chunk):
-        stop = min(start + chunk, n)
-        d = (m[start:stop, None, :] != m[None, :, :]).sum(axis=2)
+    for start, _, d in _distance_blocks(_matrix(seqs), chunk):
         rows, cols = np.nonzero(d <= max_mismatch)
         rows = rows + start
         keep = rows < cols                      # upper triangle, drops self-pairs too
@@ -213,6 +236,7 @@ def clonal_families(df: pl.DataFrame, *, key: str = "junction_nt",
                                pl.lit(None, pl.Int64).alias("clone_size"),
                                pl.lit(None, pl.Int64).alias("junction_threshold"))
 
+    key = _resolve_key(df, key)
     work = _bucket_frame(df, key, bucket_by)
     keys = _bucket_keys(bucket_by)
     usable = pl.all_horizontal([pl.col(c).is_not_null() for c in (*keys, key)]) & (pl.col("_len") > 0)
@@ -261,6 +285,7 @@ def distance_to_nearest(df: pl.DataFrame, *, key: str = "junction_nt",
     A sequence alone in its bucket has no neighbour and gets a null distance, not an arbitrary
     large one: it is an absence of evidence rather than evidence of distance.
     """
+    key = _resolve_key(df, key)
     work = _bucket_frame(df, key, bucket_by).with_row_index("_row")
     keys = _bucket_keys(bucket_by)
     nearest = np.full(work.height, np.nan)
@@ -269,11 +294,10 @@ def distance_to_nearest(df: pl.DataFrame, *, key: str = "junction_nt",
         seqs = [s for s in bucket[key].to_list() if s is not None]
         if len(seqs) != len(rows) or len(rows) < 2:
             continue
-        width = len(seqs[0])
-        m = np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(len(seqs), width)
-        for start in range(0, len(rows), 256):
-            stop = min(start + 256, len(rows))
-            d = (m[start:stop, None, :] != m[None, :, :]).sum(axis=2).astype(float)
+        m = _matrix(seqs)
+        width = m.shape[1]
+        for start, stop, block in _distance_blocks(m):
+            d = block.astype(float)
             np.fill_diagonal(d[:, start:stop], np.inf)
             best = d.min(axis=1)
             nearest[rows[start:stop]] = best / width if normalise else best
@@ -286,3 +310,57 @@ def distance_to_nearest(df: pl.DataFrame, *, key: str = "junction_nt",
                           .then(None).otherwise(pl.col("distance_to_nearest"))
                           .alias("distance_to_nearest"))
             .drop([c for c in work.columns if c.startswith("_")]))
+
+
+def clone_germline(df: pl.DataFrame, *, clone_column: str = "clone_id",
+                   germline_column: str = "germline_alignment") -> pl.DataFrame:
+    """Give every clonal family one germline, so a tree can be built from it.
+
+    Members of a clone descend from one rearrangement and therefore have one germline, but the
+    per-sequence germline an aligner writes is built from that sequence's own V/D/J calls, and
+    those vary within a real family -- an allele call flips on a few mutated reads, and the
+    clone ends up with two germlines that differ at a handful of positions. This is the step
+    that resolves that, and it is the only reason it exists: :func:`family_trees` refuses a
+    family whose rows disagree about the germline, correctly, because picking one of several
+    germlines is a decision about the data and not an implementation detail. **Without this
+    function the documented path -- read, assign clones, build trees -- could refuse its own
+    output, and the refusal blamed "upstream" when upstream was us.**
+
+    The germline carried by the most rows wins, ties going to the lexicographically smallest so
+    that the result does not depend on row order. Two columns record what happened:
+    ``germline_variants`` is how many distinct germlines the family carried and
+    ``germline_resolved`` whether this changed anything, so a family that needed resolving stays
+    visible in the output rather than being quietly normalised.
+
+    **Germlines of different lengths are refused by name.** The alignment columns are in
+    register position by position, so substituting a germline of another length would silently
+    shift every mutation call in those rows -- that is a real upstream problem, and the one case
+    where the blame genuinely does lie there.
+    """
+    for col in (clone_column, germline_column):
+        if col not in df.columns:
+            raise ValueError(f"missing column {col!r}; have {df.columns}")
+    chosen, variants = {}, {}
+    for (key,), group in df.group_by(clone_column, maintain_order=True):
+        germlines = [g for g in group[germline_column].to_list() if g]
+        if not germlines:
+            continue
+        widths = {len(g) for g in germlines}
+        if len(widths) != 1:
+            raise ValueError(
+                f"clone {key!r} has germlines of {len(widths)} different lengths "
+                f"{sorted(widths)}; the alignment columns are in register position by position, "
+                "so these rows cannot belong to one family as aligned")
+        counts: dict[str, int] = {}
+        for g in germlines:
+            counts[g] = counts.get(g, 0) + 1
+        chosen[key] = min(sorted(counts), key=lambda g: (-counts[g], g))
+        variants[key] = len(counts)
+    return df.with_columns(
+        pl.col(clone_column).replace_strict(chosen, default=None).alias("_germ"),
+        pl.col(clone_column).replace_strict(variants, default=None).alias("germline_variants"),
+    ).with_columns(
+        pl.when(pl.col("_germ").is_not_null()).then(pl.col("_germ"))
+        .otherwise(pl.col(germline_column)).alias(germline_column),
+        (pl.col("germline_variants") > 1).alias("germline_resolved"),
+    ).drop("_germ")

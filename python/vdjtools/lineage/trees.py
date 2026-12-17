@@ -99,11 +99,34 @@ class LineageTree:
 
 
 def _matrix(seqs: list[str]) -> np.ndarray:
+    """``(n, width)`` uint8 view of equal-length sequences.
+
+    The single owner of this encoding for everything that compares whole sequences
+    position-by-position -- trees, clonal families and the spectrum all take it from here. The
+    padding variant in `mutations._char_matrix` is deliberately separate: it answers a different
+    question (a profile over a fixed window, where a short sequence simply stops) and silently
+    padding here would turn a length mismatch into a wrong distance.
+    """
     width = len(seqs[0])
     if any(len(s) != width for s in seqs):
-        raise ValueError("lineage trees need aligned sequences, all of one length; got lengths "
-                         f"{sorted({len(s) for s in seqs})}")
+        raise ValueError("comparing sequences position by position needs aligned sequences, "
+                         f"all of one length; got lengths {sorted({len(s) for s in seqs})}")
     return np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(len(seqs), width)
+
+
+def _distance_blocks(m: np.ndarray, chunk: int = 256):
+    """Yield ``(start, stop, block)`` where ``block[i, j]`` is the Hamming distance from row
+    ``start + i`` to row ``j``.
+
+    One kernel for three questions -- the full matrix a tree needs, the thresholded pairs a
+    family join needs, and each row's nearest neighbour -- which were three copies of this
+    expression until they were not. Chunked over rows rather than materialising the whole
+    ``n x n x L`` comparison, because that array is the thing that makes a large bucket fail and
+    a chunk bounds it to ``chunk x n x L`` whatever the bucket's size.
+    """
+    for start in range(0, len(m), chunk):
+        stop = min(start + chunk, len(m))
+        yield start, stop, (m[start:stop, None, :] != m[None, :, :]).sum(axis=2)
 
 
 def _all_gap(seqs: list[str]) -> np.ndarray:
@@ -136,11 +159,9 @@ def _restore_gaps(seq: str, template: str, mask: np.ndarray) -> str:
 def hamming_matrix(seqs: list[str]) -> np.ndarray:
     """Full pairwise Hamming distance matrix over equal-length sequences."""
     m = _matrix(seqs)
-    n = len(seqs)
-    d = np.zeros((n, n), dtype=np.int32)
-    for start in range(0, n, 256):
-        stop = min(start + 256, n)
-        d[start:stop] = (m[start:stop, None, :] != m[None, :, :]).sum(axis=2)
+    d = np.zeros((len(seqs), len(seqs)), dtype=np.int32)
+    for start, stop, block in _distance_blocks(m):
+        d[start:stop] = block
     return d
 
 
