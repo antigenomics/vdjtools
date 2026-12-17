@@ -255,3 +255,28 @@ def test_genotype_subject_and_thresholds_reach_the_call(tmp_path):
         "-o", str(high))
     assert read(low).height == 1
     assert read(high).height == 0
+
+
+def test_families_takes_an_auto_threshold(tmp_path):
+    germ = GERMLINE
+    rows = [{"sequence_id": f"s{i}",
+             "sequence_alignment": germ[:20] + "T" * 10 + germ[30:],
+             "germline_alignment": germ, "junction_nt": "TGTGCGAGAGGGTTT",
+             "v_call": "IGHV1-2*01", "j_call": "IGHJ4*02"} for i in range(8)]
+    path = tmp_path / "auto.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    out = tmp_path / "fam.tsv"
+    run("lineage", "families", str(path), "--threshold", "auto", "-o", str(out))
+    assert "clone_id" in read(out).columns
+
+
+def test_a_fixed_threshold_still_works_as_a_number(tmp_path):
+    germ = GERMLINE
+    rows = [{"sequence_id": f"s{i}", "sequence_alignment": germ, "germline_alignment": germ,
+             "junction_nt": "TGTGCGAGAGGGTTT", "v_call": "IGHV1-2*01", "j_call": "IGHJ4*02"}
+            for i in range(4)]
+    path = tmp_path / "fixed.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    out = tmp_path / "fam2.tsv"
+    run("lineage", "families", str(path), "--threshold", "0.12", "-o", str(out))
+    assert read(out).height == 4

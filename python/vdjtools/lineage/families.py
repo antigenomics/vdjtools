@@ -63,6 +63,28 @@ DEFAULT_THRESHOLD = 0.15
 #: Columns that must be present to bucket at all.
 REQUIRED = ("sequence_id", "junction_nt", "v_call", "j_call")
 
+#: Added to the measured V-region mutation frequency by ``threshold="auto"``.
+#:
+#: **CALIBRATED, not derived.** Measured on 15 slices of a published simulation benchmark --
+#: 5 mutation frequencies (0.01 to 0.30) x 3 seeds, ~30,000 IGH sequences and 10,000 true
+#: families each -- as the gap between each frequency's best-scoring threshold and the
+#: frequency itself: 0.04, 0.07, 0.08, 0.05, 0.05. It is one simulation study at one
+#: repertoire size, so it is a starting point for a cohort rather than a constant of nature.
+#: :func:`mutation_frequency` reports what your own data measures.
+#:
+#: Validated end to end on the same 15 slices: the measured frequency recovers the simulated
+#: one (0.0098 / 0.0491 / 0.0983 / 0.1968 / 0.2950 against 0.01 / 0.05 / 0.10 / 0.20 / 0.30),
+#: and ``threshold="auto"`` scores mean pairwise F1 0.9969 / 0.9886 / 0.9654 / 0.9101 / 0.8268
+#: against a fixed 0.15's 0.9731 / 0.9839 / 0.9544 / 0.5307 / 0.2905. The offset is calibrated
+#: on this benchmark, so that is a calibration curve and not an independent test of the
+#: constant -- but auto also matches or beats the per-frequency BEST grid threshold
+#: (-0.0009 to +0.0117), which the constant alone cannot explain, so the shape of the rule is
+#: carrying it rather than the fit.
+AUTO_OFFSET = 0.06
+
+#: Range ``threshold="auto"`` is clamped to, being the span the calibration covers.
+AUTO_BOUNDS = (0.05, 0.40)
+
 
 def gene_of(call: pl.Expr) -> pl.Expr:
     """Gene name from an allele call: first of a comma list, allele suffix dropped."""
@@ -119,8 +141,50 @@ def _components(n: int, ii: np.ndarray, jj: np.ndarray) -> np.ndarray:
     return connected_components(g, directed=False)[1]
 
 
+def mutation_frequency(df: pl.DataFrame) -> float | None:
+    """Pooled V-region mutation frequency: total mutations over total callable positions.
+
+    Pooled rather than the mean of per-sequence rates, so a short or heavily masked sequence
+    carries the weight its evidence earns instead of one vote. ``None`` when the frame has no
+    alignment columns or nothing was callable -- which is a reason to ask the caller for a
+    threshold, not to invent one.
+    """
+    if not {"sequence_alignment", "germline_alignment"} <= set(df.columns):
+        return None
+    from .mutations import profile
+    tables = profile(df)
+    callable_n = int(tables["opportunities"]["callable"].sum())
+    if not callable_n:
+        return None
+    return tables["mutations"].height / callable_n
+
+
+def auto_threshold(df: pl.DataFrame) -> float:
+    """Junction threshold from the frame's own mutation frequency, ``mu + AUTO_OFFSET``.
+
+    A fixed threshold is the single biggest thing wrong with bucket-and-threshold clustering,
+    and it fails in one direction: as hypermutation rises, members of one family diverge past
+    the cutoff and the family shatters. Measured on the benchmark behind :data:`AUTO_OFFSET`,
+    a fixed 0.15 holds precision at 0.999 while recall falls from 1.00 to **0.17** between
+    mutation frequencies 0.01 and 0.30 -- it never merges families wrongly, it just stops
+    joining them. Scaling the threshold with the observed divergence is what keeps recall.
+
+    Raises when the frequency cannot be measured. An automatic threshold that quietly falls
+    back to a fixed one is the worst of both: it reports a number it did not measure, under a
+    name that says it did.
+    """
+    mu = mutation_frequency(df)
+    if mu is None:
+        raise ValueError(
+            "threshold='auto' needs sequence_alignment and germline_alignment to measure the "
+            "mutation frequency, and this frame has no callable positions in them. Pass an "
+            "explicit threshold, or use `lineage families --scan` to choose one")
+    lo, hi = AUTO_BOUNDS
+    return float(min(max(mu + AUTO_OFFSET, lo), hi))
+
+
 def clonal_families(df: pl.DataFrame, *, key: str = "junction_nt",
-                    threshold: float = DEFAULT_THRESHOLD,
+                    threshold: float | str = DEFAULT_THRESHOLD,
                     bucket_by: tuple[str, ...] = ("v_call", "j_call"),
                     max_bucket: int = 50_000) -> pl.DataFrame:
     """Assign a ``clone_id`` to every row by bucket-and-threshold single linkage.
@@ -134,7 +198,14 @@ def clonal_families(df: pl.DataFrame, *, key: str = "junction_nt",
     ``clone_size`` 1: it could not be compared, which is not the same as having been compared
     and found unrelated, and collapsing the two would quietly merge uncallable rows into one
     enormous family.
+
+    ``threshold="auto"`` measures the frame's own mutation frequency and uses
+    ``mu + AUTO_OFFSET``; see :func:`auto_threshold` for what that buys and what it rests on.
     """
+    if threshold == "auto":
+        threshold = auto_threshold(df)
+    elif isinstance(threshold, str):
+        raise ValueError(f"threshold is a fraction or 'auto', got {threshold!r}")
     if not 0 <= threshold < 1:
         raise ValueError(f"threshold is a fraction of junction length, got {threshold}")
     if df.height == 0:

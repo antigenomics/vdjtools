@@ -392,7 +392,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage targeting reference.tsv -o mutability.tsv --substitution-out sub.tsv
    vdjtools lineage selection airr.tsv --targeting mutability.tsv --by region -o sel.tsv
    vdjtools lineage families  airr.tsv --distances -o distances.tsv
-   vdjtools lineage families  airr.tsv --threshold 0.12 --bucket-by v_call,j_call -o fam.tsv
+   vdjtools lineage families  airr.tsv --threshold auto --bucket-by v_call,j_call -o fam.tsv
    vdjtools lineage trees     clones.tsv --method nj --newick trees.nwk --dot biggest.dot -o edges.tsv
    vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv

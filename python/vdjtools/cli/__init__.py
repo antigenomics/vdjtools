@@ -2031,8 +2031,11 @@ def lineage_selection(
 def lineage_families(
     path: Path = typer.Argument(..., help="AIRR table with junction_nt, v_call, j_call."),
     out: Optional[Path] = typer.Option(None, "--out", "-o"),
-    threshold: float = typer.Option(0.15, help="Junction distance as a FRACTION of junction "
-                                               "length. Choose it from `lineage distances`."),
+    threshold: str = typer.Option("0.15", help="Junction distance as a FRACTION of junction "
+                                               "length, or 'auto' to scale it with the "
+                                               "measured mutation frequency (needs alignment "
+                                               "columns). Choose a fixed one from "
+                                               "`lineage distances`."),
     bucket_by: str = typer.Option("v_call,j_call", help="Comma-separated bucket columns; "
                                                         "junction length is always added."),
     distances: bool = typer.Option(False, "--distances", help="Emit nearest-neighbour distances "
@@ -2045,7 +2048,7 @@ def lineage_families(
     n_rows: Optional[int] = typer.Option(None),
 ) -> None:
     """Assign clonal families by bucket-and-threshold single linkage."""
-    from vdjtools.lineage import clonal_families, distance_to_nearest
+    from vdjtools.lineage import clonal_families, distance_to_nearest, mutation_frequency
     df = _read_airr_flat(path, n_rows)
     buckets = tuple(b for b in bucket_by.split(",") if b)
     if distances:
@@ -2054,7 +2057,12 @@ def lineage_families(
             [c for c in ("sequence_id", "v_call", "j_call", "distance_to_nearest")
              if c in res.columns]), out)
         return
-    res = clonal_families(df, threshold=threshold, bucket_by=buckets, max_bucket=max_bucket)
+    thr = "auto" if threshold.strip().lower() == "auto" else float(threshold)
+    res = clonal_families(df, threshold=thr, bucket_by=buckets, max_bucket=max_bucket)
+    if thr == "auto":
+        _info(f"auto threshold {res['junction_threshold'].max()} substitutions at the "
+              f"longest junction; measured mutation frequency "
+              f"{mutation_frequency(df):.4f}")
     _info(f"{res['clone_id'].n_unique()} families over {res.height} sequences "
           f"(largest {res['clone_size'].max()})")
     if not full:
