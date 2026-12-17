@@ -418,3 +418,68 @@ def test_profile_on_branches_needs_clonal_families(tmp_path):
 def test_an_unknown_counting_unit_is_refused(clonal, tmp_path):
     result = runner.invoke(app, ["lineage", "selection", str(clonal), "--on", "codon"])
     assert result.exit_code != 0
+
+
+@pytest.fixture
+def clonal_full(tmp_path):
+    """Two families whose alignments reach past the junction, as the candidate emitter needs."""
+    # GERMLINE is 296 nt; the emitter needs the junction to open at IMGT position 310,
+    # so pad the V region to exactly 309 in frame.
+    v = (GERMLINE + "GCTACCGGTTTAAGCCAGGTGAAGCTGGAA" * 2)[:309]
+    junction = "TGTGCGAGAGAACGTTCGTCCTATAGCTGGTTCGACCCCTGG"
+    fr4 = "GGCCAAGGGACCACGGTCACCGTCTCCTCA"
+    germ = v + junction[:3] + "N" * (len(junction) - 6) + junction[-3:] + fr4
+    rows = []
+    for family, base_pos in enumerate((0, 40)):
+        for k in range(4):
+            seq = list(v + junction + fr4)
+            for p in range(base_pos, base_pos + 1 + k):
+                seq[p] = "T" if seq[p] != "T" else "A"
+            rows.append({"sequence_id": f"f{family}s{k}", "clone_id": f"C{family}",
+                         "sequence_alignment": "".join(seq), "germline_alignment": germ,
+                         "junction": junction, "v_call": "IGHV1-2*01", "j_call": "IGHJ4*02",
+                         "c_call": "IGHM", "locus": "IGH", "duplicate_count": 1 + k})
+    path = tmp_path / "clonal_full.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    return path
+
+
+def test_candidates_writes_the_contract_and_what_separates_them(clonal_full, tmp_path):
+    out = tmp_path / "cand"
+    run("lineage", "candidates", str(clonal_full), "-o", str(out), "--method", "nj")
+    frame = pl.read_parquet(out / "candidates.parquet")
+    assert tuple(frame.columns[:10]) == ("clone_id", "seq", "nt_seq", "cdr3_seq", "cdr3_start",
+                                         "cdr3_end", "region_ids", "v_name", "j_name", "c_name")
+    assert set(frame["lineage_family_id"]) == {"C0", "C1"}
+    assert set(frame["candidate_source"]) == {"observed", "family_consensus",
+                                              "inferred_ancestor"}
+    assert frame["clone_id"].n_unique() == frame.height
+    sep = read(out / "discriminating.tsv")
+    assert sep.height > 0
+    assert set(sep.columns) == {"lineage_family_id", "residue", "region_id", "clone_id", "aa",
+                                "n_distinct"}
+
+
+def test_candidates_can_emit_observed_only(clonal_full, tmp_path):
+    out = tmp_path / "cand"
+    run("lineage", "candidates", str(clonal_full), "-o", str(out), "--include", "observed")
+    frame = pl.read_parquet(out / "candidates.parquet")
+    assert set(frame["candidate_source"]) == {"observed"}
+    assert frame.height == 8
+    assert frame["c_name"].to_list() == ["IGHM"] * 8
+
+
+def test_candidates_let_no_abundance_column_through(clonal_full, tmp_path):
+    out = tmp_path / "cand"
+    run("lineage", "candidates", str(clonal_full), "-o", str(out))
+    frame = pl.read_parquet(out / "candidates.parquet")
+    assert "duplicate_count" in read(clonal_full).columns
+    assert not {"duplicate_count", "consensus_count", "umi_count", "cell_count",
+                "n_observations"} & set(frame.columns)
+
+
+def test_candidates_refuse_a_table_with_no_junction(clonal, tmp_path):
+    result = runner.invoke(app, ["lineage", "candidates", str(clonal), "-o",
+                                 str(tmp_path / "cand")])
+    assert result.exit_code != 0
+    assert "junction" in result.output or "junction" in str(result.exception)

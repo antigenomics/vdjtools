@@ -412,3 +412,36 @@ def test_an_edge_list_that_is_not_one_rooted_tree_is_refused():
     with pytest.raises(ValueError, match="not reachable from the root"):
         _assemble(["AC", "AG", "AT"], ["germline", "a", "b"], [(0, 1, 1)], "X", "mst",
                   observed=[False, True, True])
+
+
+def test_an_imgt_numbering_gap_stays_a_gap_through_consensus_and_reconstruction():
+    """A column nobody has a base in is structure, not an unread base.
+
+    The Fitch encoding maps a gap to all four bases, which is right for a deletion in one
+    member and wrong for a numbering gap every member and the germline share: the ancestor
+    came back claiming `N`, an unread base at a position the numbering says does not exist.
+    Found on real IMGT-gapped families; every fixture here was ungapped and agreed with it.
+    """
+    from vdjtools.lineage import consensus, lineage_tree
+
+    germ = "ACGTTGCAAC" + "..." + "GGTTACCAGTGACATCGGAT"
+
+    def at(*sites):
+        out = list(germ)
+        for pos, base in sites:
+            assert out[pos] != base and out[pos] not in ".-"
+            out[pos] = base
+        return "".join(out)
+
+    members = [germ, at((3, "A")), at((3, "A"), (16, "C")), at((20, "C"))]
+    assert all(len(m) == len(germ) for m in members)
+    assert consensus(members)[10:13] == "...", "an all-gap column is a gap"
+    assert "N" not in consensus(members)
+
+    tree = lineage_tree(members, germ, ids=list("abcd"), clone_id="g", method="nj")
+    inferred = [s for s, o, n in zip(tree.nodes["sequence"], tree.nodes["observed"],
+                                     tree.nodes["node_id"]) if not o and n != tree.root]
+    assert inferred, "the fixture must actually produce a reconstructed node"
+    for seq in inferred:
+        assert seq[10:13] == "..."
+        assert len(seq) == len(germ)

@@ -647,6 +647,16 @@ Membership, node and edge tables, declared clade collapse, Graphviz DOT and vect
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.aqp``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Antibody candidates for proteomic identification, and the residues that separate them.
+
+.. automodule:: vdjtools.lineage.aqp
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.spectrum``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

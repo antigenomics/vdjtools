@@ -54,6 +54,8 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 
+from .schema import GAP_CHARACTERS
+
 #: The node id given to the germline root.
 ROOT = "germline"
 
@@ -102,6 +104,33 @@ def _matrix(seqs: list[str]) -> np.ndarray:
         raise ValueError("lineage trees need aligned sequences, all of one length; got lengths "
                          f"{sorted({len(s) for s in seqs})}")
     return np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(len(seqs), width)
+
+
+def _all_gap(seqs: list[str]) -> np.ndarray:
+    """Columns where every sequence has a gap.
+
+    An alignment gap is **structure, not an unread base**, and the two are different answers:
+    ``N`` says a base is there and was not called, a gap says there is no base. Every
+    reconstruction here resolves toward ``N`` by default, because the Fitch encoding maps a gap
+    to all four bases -- correct for a *deletion in one member*, which parsimony should be free
+    to explain, and wrong for an IMGT numbering gap that every member and the germline share.
+    Found on real IMGT-gapped families, where it made a reconstructed ancestor claim an unread
+    base at a position the numbering says does not exist.
+    """
+    if not seqs:
+        return np.zeros(0, dtype=bool)
+    m = _matrix(seqs)
+    return np.isin(m, [ord(c) for c in GAP_CHARACTERS]).all(axis=0)
+
+
+def _restore_gaps(seq: str, template: str, mask: np.ndarray) -> str:
+    """Put ``template``'s gap characters back into a reconstructed ``seq``."""
+    if not mask.any():
+        return seq
+    out = list(seq)
+    for j in np.flatnonzero(mask):
+        out[j] = template[j]
+    return "".join(out)
 
 
 def hamming_matrix(seqs: list[str]) -> np.ndarray:
@@ -344,9 +373,10 @@ def _nj_tree(all_seqs: list[str], labels: list[str], clone_id: str) -> LineageTr
     leaf_bits = {i: _BIT[np.frombuffer(seq_of[i].encode(), dtype=np.uint8)]
                  for i in seq_of}
     states = _fitch(children, leaf_bits, 0, root_bits=leaf_bits[0])
+    gaps = _all_gap(all_seqs)
     for node in children:
         if node not in seq_of:
-            seq_of[node] = _bits_to_sequence(states[node])
+            seq_of[node] = _restore_gaps(_bits_to_sequence(states[node]), all_seqs[0], gaps)
             label_of[node] = f"inferred{node - n0 + 1}"
 
     present = sorted(children)
@@ -493,13 +523,17 @@ def consensus(sequences) -> str:
     if not seqs:
         raise ValueError("consensus of no sequences is undefined")
     m = _matrix(seqs)
+    gaps = _all_gap(seqs)
     out = []
-    for col in m.T:
+    for j, col in enumerate(m.T):
         counts = {}
         for v in col.tolist():
             ch = chr(v)
             if ch in "ACGT":
                 counts[ch] = counts.get(ch, 0) + 1
+        if gaps[j]:
+            # Nobody has a base here. The consensus of no base is no base, not an unread one.
+            out.append(seqs[0][j]); continue
         if not counts:
             out.append("N"); continue
         best = max(counts.values())
@@ -508,7 +542,7 @@ def consensus(sequences) -> str:
     return "".join(out)
 
 
-def discriminating_positions(sequences, ids=None) -> pl.DataFrame:
+def discriminating_positions(sequences, ids=None, *, alphabet: str = "ACGT") -> pl.DataFrame:
     """Positions where a family's members differ, and what each member has there.
 
     Long frame: ``position`` (1-based), ``node_id``, ``base``, ``n_distinct``. This is the
@@ -516,6 +550,12 @@ def discriminating_positions(sequences, ids=None) -> pl.DataFrame:
     answerable **before** a downstream fit rather than after it -- two members differing only
     outside the covered region are one identity class however good the search is, and crediting
     them separately double-counts the same evidence.
+
+    ``alphabet`` is the set of characters that count as a **call**. Anything outside it is
+    absence rather than a state, so a position where one member is ambiguous and the rest agree
+    does not separate anybody. Pass the amino-acid alphabet to ask the same question of
+    translated sequences, which is what :func:`vdjtools.lineage.aqp.discriminating_residues`
+    does -- a synonymous nucleotide difference separates no two proteins.
     """
     seqs = list(sequences)
     if ids is None:
@@ -530,7 +570,7 @@ def discriminating_positions(sequences, ids=None) -> pl.DataFrame:
     rows_pos, rows_id, rows_base, rows_n = [], [], [], []
     for j in range(m.shape[1]):
         col = m[:, j]
-        bases = {chr(v) for v in col.tolist()} & set("ACGT")
+        bases = {chr(v) for v in col.tolist()} & set(alphabet)
         if len(bases) < 2:
             continue
         for i, sid in enumerate(ids):

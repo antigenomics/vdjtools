@@ -13,6 +13,8 @@ exists for never build a tree at all.
 """
 from __future__ import annotations
 
+from .aqp import (AA_ALPHABET, CANDIDATE_SOURCES, CONTRACT_COLUMNS, JUNCTION_START,
+                  REGION_IDS, candidates, discriminating_residues)
 from .compartment import (OCCUPANCY_STATUS, PERSISTENCE_STATUS,
                           compartment_summary, persistence)
 from .export import (PALETTE, STATE_SOURCES, UNKNOWN_COLOUR, collapse_subtrees, edge_table,
@@ -49,6 +51,8 @@ __all__ = ["branch_profile",
            "membership", "node_table", "edge_table", "node_annotations",
            "collapse_subtrees", "to_graphviz", "render", "STATE_SOURCES", "PALETTE",
            "UNKNOWN_COLOUR",
+           "candidates", "discriminating_residues", "CANDIDATE_SOURCES", "REGION_IDS",
+           "CONTRACT_COLUMNS", "JUNCTION_START", "AA_ALPHABET",
            "compartment_summary", "persistence", "OCCUPANCY_STATUS",
            "PERSISTENCE_STATUS",
            "read_lineage", "genotype_candidates", "apply_genotype_mask",
