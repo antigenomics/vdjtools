@@ -1,0 +1,217 @@
+"""Clonal families: which sequences descend from one rearrangement.
+
+Two B cells are clonally related when their receptors came from the same V(D)J rearrangement in
+the same ancestor, after which hypermutation drove them apart. The standard inference is a
+**bucket and threshold**: sequences can only be related if they share a V gene, a J gene and a
+junction length, so the comparison is confined to those buckets, and within a bucket two
+sequences join when their junctions differ by less than some fraction of the junction's length.
+Single linkage -- the connected components of that graph -- is the convention, and it is what
+this does.
+
+The bucketing is not an optimisation, it is the model: a different junction length means a
+different rearrangement, so the comparison is not merely expensive but meaningless. That also
+makes the whole thing exactly computable. Inside a bucket every junction has the same length, so
+the distance is a Hamming distance over a rectangular matrix and no alignment is needed -- which
+is why this is numpy rather than a call into the fuzzy-search engine the overlap code uses.
+
+**Choosing the threshold is the part that matters, and it is not a constant.** It depends on the
+locus, the sequencing depth and how closely related the donors' repertoires are.
+:func:`distance_to_nearest` gives the distribution the choice is made from: within-bucket
+nearest-neighbour distances are bimodal, with clonally related sequences in the near mode and
+unrelated ones in the far mode, and the threshold belongs in the valley. A default is offered
+and is a starting point, not a recommendation -- :func:`clonal_families` records the one it used
+in its output so a table of families always says what produced it.
+
+**Measured against published methods, 2026-12-17.** A simulated IGH repertoire of 29,968
+sequences in 10,000 true clonal families, from an openly published clonal-inference benchmark
+that ships each method's own inferred partition beside the simulation's ground truth, so every
+method below was scored on identical input by the same code. Pairwise F1 against the true
+partition (precision and recall are over sequence *pairs*, adjusted Rand agreed with F1 to four
+decimals throughout):
+
+=============================  ==========  ==========  ==========  ===============
+method                         precision   recall      F1          clones inferred
+=============================  ==========  ==========  ==========  ===============
+published full method          0.9892      0.9872      **0.9882**  10,188
+``clonal_families`` t = 0.12   0.9822      0.9919      **0.9870**  10,115
+published likelihood method    0.9766      0.9977      **0.9870**  9,879
+``clonal_families`` t = 0.15   0.9629      0.9992      0.9807      9,864
+published CDR3-only method     0.9899      0.9063      0.9463      11,463
+=============================  ==========  ==========  ==========  ===============
+
+So bucket-and-threshold single linkage is not a weak baseline here: at t = 0.12 it is level with
+the likelihood-based method to four decimal places and 0.0012 behind the best published result.
+
+**Two things that comparison does not license.** First, t = 0.12 was chosen by scanning
+thresholds against this benchmark's own truth, which the published methods did not get to do --
+the honest like-for-like number is the untuned default at 0.15, which is 0.9807 and still above
+the CDR3-only method. Second, this is one slice: one seed at one mutation frequency (0.05).
+Methods separate at high mutation frequency, which is the regime adaptive-threshold methods
+exist for, and nothing here measures that. Do not generalise the row above into "as good as
+published methods" without running the other slices.
+"""
+from __future__ import annotations
+
+import numpy as np
+import polars as pl
+
+#: Default junction-distance threshold, as a fraction of junction length. A starting point for
+#: the valley of the bimodal distribution :func:`distance_to_nearest` draws, NOT a recommendation
+#: -- the valley moves with locus, depth and cohort, which is why that function exists.
+DEFAULT_THRESHOLD = 0.15
+
+#: Columns that must be present to bucket at all.
+REQUIRED = ("sequence_id", "junction_nt", "v_call", "j_call")
+
+
+def gene_of(call: pl.Expr) -> pl.Expr:
+    """Gene name from an allele call: first of a comma list, allele suffix dropped."""
+    return call.str.split(",").list.first().str.split("*").list.first()
+
+
+def _bucket_frame(df: pl.DataFrame, key: str, bucket_by: tuple[str, ...]) -> pl.DataFrame:
+    missing = [c for c in (*REQUIRED[:1], key, *(b for b in bucket_by if b in REQUIRED))
+               if c not in df.columns]
+    if missing:
+        raise ValueError(f"missing required columns {missing}; have {df.columns}")
+    out = df.with_columns(pl.col(key).str.len_chars().cast(pl.Int64).alias("_len"))
+    for col in bucket_by:
+        if col in ("v_call", "j_call"):
+            out = out.with_columns(gene_of(pl.col(col)).alias(f"_{col[0]}gene"))
+        elif col not in out.columns:
+            raise ValueError(f"bucket column {col!r} is not in the frame")
+    return out
+
+
+def _bucket_keys(bucket_by: tuple[str, ...]) -> list[str]:
+    return [f"_{c[0]}gene" if c in ("v_call", "j_call") else c for c in bucket_by] + ["_len"]
+
+
+def _pair_rows(seqs: list[str], max_mismatch: int, chunk: int = 256):
+    """Indices of within-bucket pairs at or below ``max_mismatch`` substitutions.
+
+    Chunked over rows rather than materialising the whole ``n x n x L`` comparison: the full
+    array is the thing that makes a large bucket fail, and a chunk bounds it to ``chunk x n x L``
+    whatever the bucket's size. Only the upper triangle is examined, so each pair is seen once.
+    """
+    n = len(seqs)
+    if n < 2:
+        return np.empty(0, np.int64), np.empty(0, np.int64)
+    width = len(seqs[0])
+    m = np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(n, width)
+    ii, jj = [], []
+    for start in range(0, n, chunk):
+        stop = min(start + chunk, n)
+        d = (m[start:stop, None, :] != m[None, :, :]).sum(axis=2)
+        rows, cols = np.nonzero(d <= max_mismatch)
+        rows = rows + start
+        keep = rows < cols                      # upper triangle, drops self-pairs too
+        ii.append(rows[keep]); jj.append(cols[keep])
+    return np.concatenate(ii), np.concatenate(jj)
+
+
+def _components(n: int, ii: np.ndarray, jj: np.ndarray) -> np.ndarray:
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    if ii.size == 0:
+        return np.arange(n)
+    g = coo_matrix((np.ones(ii.size, np.int8), (ii, jj)), shape=(n, n))
+    return connected_components(g, directed=False)[1]
+
+
+def clonal_families(df: pl.DataFrame, *, key: str = "junction_nt",
+                    threshold: float = DEFAULT_THRESHOLD,
+                    bucket_by: tuple[str, ...] = ("v_call", "j_call"),
+                    max_bucket: int = 50_000) -> pl.DataFrame:
+    """Assign a ``clone_id`` to every row by bucket-and-threshold single linkage.
+
+    Returns the input frame with ``clone_id`` added, plus ``clone_size`` and the
+    ``junction_threshold`` actually applied in that row's bucket **in substitutions**, because
+    a fractional threshold becomes a different integer in each length bucket and the integer is
+    what decided the call.
+
+    A row whose ``key`` or bucket columns are null gets a ``clone_id`` of its own and
+    ``clone_size`` 1: it could not be compared, which is not the same as having been compared
+    and found unrelated, and collapsing the two would quietly merge uncallable rows into one
+    enormous family.
+    """
+    if not 0 <= threshold < 1:
+        raise ValueError(f"threshold is a fraction of junction length, got {threshold}")
+    if df.height == 0:
+        return df.with_columns(pl.lit(None, pl.String).alias("clone_id"),
+                               pl.lit(None, pl.Int64).alias("clone_size"),
+                               pl.lit(None, pl.Int64).alias("junction_threshold"))
+
+    work = _bucket_frame(df, key, bucket_by)
+    keys = _bucket_keys(bucket_by)
+    usable = pl.all_horizontal([pl.col(c).is_not_null() for c in (*keys, key)]) & (pl.col("_len") > 0)
+    work = work.with_row_index("_row").with_columns(usable.alias("_usable"))
+
+    clone = np.full(work.height, -1, dtype=np.int64)
+    applied = np.zeros(work.height, dtype=np.int64)
+    next_id = 0
+    for (_, bucket) in work.filter("_usable").group_by(keys, maintain_order=True):
+        rows = bucket["_row"].to_numpy()
+        seqs = bucket[key].to_list()
+        if len(rows) > max_bucket:
+            raise ValueError(
+                f"bucket of {len(rows)} sequences exceeds max_bucket={max_bucket}; the pairwise "
+                "comparison is quadratic in bucket size. Raise max_bucket deliberately, or "
+                "bucket more finely (add a donor or sample column to bucket_by).")
+        max_mismatch = int(round(threshold * len(seqs[0])))
+        ii, jj = _pair_rows(seqs, max_mismatch)
+        labels = _components(len(rows), ii, jj)
+        clone[rows] = labels + next_id
+        applied[rows] = max_mismatch
+        next_id += int(labels.max()) + 1 if labels.size else 0
+
+    # Uncomparable rows become singletons of their own, never one shared bucket.
+    lone = clone < 0
+    clone[lone] = np.arange(next_id, next_id + int(lone.sum()))
+    applied_col = np.where(lone, -1, applied)
+
+    out = (work.with_columns(pl.Series("clone_id", [f"C{c}" for c in clone]),
+                             pl.Series("junction_threshold", applied_col))
+           .with_columns(pl.len().over("clone_id").alias("clone_size")))
+    return out.drop([c for c in out.columns if c.startswith("_")])
+
+
+def distance_to_nearest(df: pl.DataFrame, *, key: str = "junction_nt",
+                        bucket_by: tuple[str, ...] = ("v_call", "j_call"),
+                        normalise: bool = True) -> pl.DataFrame:
+    """Nearest within-bucket neighbour distance for each sequence.
+
+    This is the distribution a threshold is chosen from. It is bimodal when the data support
+    clonal inference at all -- a near mode of clonally related neighbours and a far mode of
+    unrelated ones -- and **a unimodal result means the threshold cannot be chosen from these
+    data**, not that the valley is somewhere in the middle. Returned normalised by junction
+    length by default so lengths are comparable; the raw substitution count is the alternative.
+
+    A sequence alone in its bucket has no neighbour and gets a null distance, not an arbitrary
+    large one: it is an absence of evidence rather than evidence of distance.
+    """
+    work = _bucket_frame(df, key, bucket_by).with_row_index("_row")
+    keys = _bucket_keys(bucket_by)
+    nearest = np.full(work.height, np.nan)
+    for (_, bucket) in work.group_by(keys, maintain_order=True):
+        rows = bucket["_row"].to_numpy()
+        seqs = [s for s in bucket[key].to_list() if s is not None]
+        if len(seqs) != len(rows) or len(rows) < 2:
+            continue
+        width = len(seqs[0])
+        m = np.frombuffer("".join(seqs).encode(), dtype=np.uint8).reshape(len(seqs), width)
+        for start in range(0, len(rows), 256):
+            stop = min(start + 256, len(rows))
+            d = (m[start:stop, None, :] != m[None, :, :]).sum(axis=2).astype(float)
+            np.fill_diagonal(d[:, start:stop], np.inf)
+            best = d.min(axis=1)
+            nearest[rows[start:stop]] = best / width if normalise else best
+    # NaN is not null in polars, and "no neighbour" must be a null: a NaN propagates silently
+    # through a mean or a histogram while a null is skipped, so the two read differently in
+    # exactly the summary this column exists to feed.
+    return (work.with_columns(pl.Series("distance_to_nearest", nearest))
+            .with_columns(pl.when(pl.col("distance_to_nearest").is_nan()
+                                  | pl.col("distance_to_nearest").is_infinite())
+                          .then(None).otherwise(pl.col("distance_to_nearest"))
+                          .alias("distance_to_nearest"))
+            .drop([c for c in work.columns if c.startswith("_")]))

@@ -13,6 +13,7 @@ exists for never build a tree at all.
 """
 from __future__ import annotations
 
+from .families import DEFAULT_THRESHOLD, clonal_families, distance_to_nearest, gene_of
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
 from .schema import MASK_REASONS, STATUSES, manifest
 from .selection import expected_replacement, selection
@@ -23,4 +24,5 @@ __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V
            "STATUSES", "MASK_REASONS", "manifest",
            "TargetingModel", "fit_targeting", "load_targeting", "targeting_weights",
            "motif_enrichment", "motif_contexts", "MOTIFS",
-           "selection", "expected_replacement"]
+           "selection", "expected_replacement",
+           "clonal_families", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD"]

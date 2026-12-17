@@ -1,0 +1,172 @@
+"""Clonal families: the buckets, the threshold, and what cannot be compared."""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+
+from vdjtools.lineage.families import clonal_families, distance_to_nearest, gene_of
+
+
+def frame(rows):
+    """rows: (sequence_id, junction_nt, v_call, j_call)"""
+    return pl.DataFrame(rows, orient="row",
+                        schema={"sequence_id": pl.String, "junction_nt": pl.String,
+                                "v_call": pl.String, "j_call": pl.String})
+
+
+def ids_by_clone(out):
+    g = {}
+    for sid, cid in zip(out["sequence_id"], out["clone_id"]):
+        g.setdefault(cid, set()).add(sid)
+    return {frozenset(v) for v in g.values()}
+
+
+def test_gene_drops_the_allele_and_takes_the_first_of_an_ambiguous_call():
+    df = pl.DataFrame({"v_call": ["IGHV1-2*02", "IGHV3-23*01,IGHV3-23*04", "IGHV4-34"]})
+    assert df.select(gene_of(pl.col("v_call")))["v_call"].to_list() == \
+        ["IGHV1-2", "IGHV3-23", "IGHV4-34"]
+
+
+def test_identical_junctions_in_one_bucket_form_one_family():
+    out = clonal_families(frame([
+        ("a", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02"),
+        ("b", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*02", "IGHJ4*01"),
+    ]))
+    assert ids_by_clone(out) == {frozenset({"a", "b"})}
+    assert set(out["clone_size"].to_list()) == {2}
+
+
+def test_a_different_junction_length_is_a_different_family_however_similar():
+    # Different length means a different rearrangement, so the comparison is not merely
+    # expensive, it is meaningless -- these must never join.
+    out = clonal_families(frame([
+        ("a", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02"),
+        ("b", "ACGTACGTACGTACGTACGTACG", "IGHV1-2*01", "IGHJ4*02"),
+    ]))
+    assert ids_by_clone(out) == {frozenset({"a"}), frozenset({"b"})}
+
+
+def test_a_different_v_gene_is_a_different_family():
+    out = clonal_families(frame([
+        ("a", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02"),
+        ("b", "ACGTACGTACGTACGTACGTACGT", "IGHV3-23*01", "IGHJ4*02"),
+    ]))
+    assert ids_by_clone(out) == {frozenset({"a"}), frozenset({"b"})}
+
+
+def test_the_threshold_is_a_fraction_of_junction_length():
+    # 24 nt at 0.15 rounds to 4 substitutions: 4 apart joins, 5 apart does not.
+    base = "ACGTACGTACGTACGTACGTACGT"
+    four = "TGCA" + base[4:]
+    five = "TGCAT" + base[5:]
+    assert sum(a != b for a, b in zip(base, four)) == 4
+    assert sum(a != b for a, b in zip(base, five)) == 5
+    out = clonal_families(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
+                                 ("b", four, "IGHV1-2*01", "IGHJ4*02")]))
+    assert ids_by_clone(out) == {frozenset({"a", "b"})}
+    out = clonal_families(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
+                                 ("b", five, "IGHV1-2*01", "IGHJ4*02")]))
+    assert ids_by_clone(out) == {frozenset({"a"}), frozenset({"b"})}
+
+
+def test_the_applied_threshold_is_reported_in_substitutions():
+    out = clonal_families(frame([("a", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02"),
+                                 ("b", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02")]))
+    # A fraction becomes a different integer in every length bucket, and the integer is what
+    # decided the call -- so the integer is what gets reported.
+    assert set(out["junction_threshold"].to_list()) == {4}
+
+
+def test_linkage_is_single_so_a_chain_is_one_family():
+    # a-b and b-c are each within threshold while a-c is not. Single linkage joins all three;
+    # a complete-linkage rule would not, and the docstring says which this is.
+    base = "ACGTACGTACGTACGTACGTACGT"
+    b = "TTTT" + base[4:]
+    c = "TTTTGGGG" + base[8:]
+    assert sum(x != y for x, y in zip(base, b)) <= 4
+    assert sum(x != y for x, y in zip(b, c)) <= 4
+    assert sum(x != y for x, y in zip(base, c)) > 4
+    out = clonal_families(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
+                                 ("b", b, "IGHV1-2*01", "IGHJ4*02"),
+                                 ("c", c, "IGHV1-2*01", "IGHJ4*02")]))
+    assert ids_by_clone(out) == {frozenset({"a", "b", "c"})}
+
+
+def test_a_null_junction_becomes_its_own_singleton_not_a_shared_bucket():
+    # Uncomparable is not the same as compared-and-unrelated. Pooling them would merge every
+    # uncallable row into one enormous family, which looks like a result.
+    out = clonal_families(pl.DataFrame({
+        "sequence_id": ["a", "b", "c"],
+        "junction_nt": [None, None, "ACGTACGTACGTACGTACGTACGT"],
+        "v_call": ["IGHV1-2*01", "IGHV1-2*01", "IGHV1-2*01"],
+        "j_call": ["IGHJ4*02", "IGHJ4*02", "IGHJ4*02"]}))
+    assert ids_by_clone(out) == {frozenset({"a"}), frozenset({"b"}), frozenset({"c"})}
+    assert sorted(out["junction_threshold"].to_list()) == [-1, -1, 4]
+
+
+def test_a_null_v_call_is_also_a_singleton():
+    out = clonal_families(pl.DataFrame({
+        "sequence_id": ["a", "b"],
+        "junction_nt": ["ACGTACGTACGTACGTACGTACGT"] * 2,
+        "v_call": [None, "IGHV1-2*01"],
+        "j_call": ["IGHJ4*02", "IGHJ4*02"]}))
+    assert ids_by_clone(out) == {frozenset({"a"}), frozenset({"b"})}
+
+
+def test_an_oversized_bucket_is_refused_with_the_reason():
+    rows = [(f"s{i}", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02") for i in range(10)]
+    with pytest.raises(ValueError, match="quadratic"):
+        clonal_families(frame(rows), max_bucket=5)
+
+
+def test_a_threshold_outside_zero_to_one_is_refused():
+    with pytest.raises(ValueError, match="fraction of junction length"):
+        clonal_families(frame([("a", "ACGT", "IGHV1-2*01", "IGHJ4*02")]), threshold=4)
+
+
+def test_an_empty_frame_keeps_its_schema():
+    out = clonal_families(frame([]))
+    assert out.height == 0
+    assert {"clone_id", "clone_size", "junction_threshold"} <= set(out.columns)
+
+
+def test_missing_columns_are_named():
+    with pytest.raises(ValueError, match="missing required columns"):
+        clonal_families(pl.DataFrame({"sequence_id": ["a"]}))
+
+
+# ------------------------------------------------- distance to nearest
+
+def test_distance_to_nearest_is_the_closest_neighbour_in_the_bucket():
+    def hamming(x, y):
+        return sum(a != b for a, b in zip(x, y))
+
+    base = "ACGTACGTACGTACGTACGTACGT"
+    near = "T" + base[1:]
+    far = "TTTTTTTT" + base[8:]
+    # Nearest means nearest to ANY other sequence in the bucket, not to the first one: `far` is
+    # 6 from `base` but only 5 from `near`, and 5 is the answer.
+    assert hamming(base, near) == 1
+    assert hamming(base, far) == 6
+    assert hamming(near, far) == 5
+    out = distance_to_nearest(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
+                                     ("b", near, "IGHV1-2*01", "IGHJ4*02"),
+                                     ("c", far, "IGHV1-2*01", "IGHJ4*02")]))
+    d = dict(zip(out["sequence_id"], out["distance_to_nearest"]))
+    assert d["a"] == pytest.approx(1 / 24)
+    assert d["b"] == pytest.approx(1 / 24)
+    assert d["c"] == pytest.approx(5 / 24)
+
+
+def test_a_sequence_alone_in_its_bucket_has_a_null_distance_not_a_large_one():
+    out = distance_to_nearest(frame([("a", "ACGTACGTACGTACGTACGTACGT", "IGHV1-2*01", "IGHJ4*02"),
+                                     ("b", "ACGTACGTACGTACGTACGTACGT", "IGHV3-23*01", "IGHJ4*02")]))
+    assert out["distance_to_nearest"].null_count() == 2
+
+
+def test_raw_distances_are_counts_not_fractions():
+    base = "ACGTACGTACGTACGTACGTACGT"
+    near = "T" + base[1:]
+    out = distance_to_nearest(frame([("a", base, "IGHV1-2*01", "IGHJ4*02"),
+                                     ("b", near, "IGHV1-2*01", "IGHJ4*02")]), normalise=False)
+    assert set(out["distance_to_nearest"].to_list()) == {1.0}
