@@ -518,6 +518,89 @@ sites it covers.
    :func:`~vdjtools.lineage.selection`, which states its own targeting model.
 
 
+.. _lineage-export:
+
+Exporting a tree without turning it into a new claim
+----------------------------------------------------
+
+A drawing is the last place a silent inference can enter an analysis: by the time a tree is a
+picture, nobody can check it against the data. The export path keeps the picture and the
+tables it came from as one object.
+
+.. code-block:: python
+
+   from vdjtools.lineage import (membership, node_table, edge_table, node_annotations,
+                                 to_graphviz, render, family_trees)
+
+   trees = family_trees(df)
+   node_table(trees); edge_table(trees); membership(trees, df)
+   node_annotations(trees, df, columns=["tissue", "c_call"])
+
+   dot, legend = to_graphviz(trees["C1"], view="topology", annotation=labels)
+   render(dot, "C1.svg")
+
+:func:`~vdjtools.lineage.membership` is one row per (node, observation), so collapsing
+identical sequences onto one node stays reversible and the read, UMI and cell counts sum back
+to the input exactly. **An inferred node gets a null weight, never a zero** — it is not a cell,
+not a molecule and not a read, and a 0 would add into a total as though somebody had counted
+it.
+
+:func:`~vdjtools.lineage.node_annotations` is long form — one row per (node, column, value) —
+because a node several observations collapsed onto can carry two values and a wide table would
+have to pick one. A call that was **missing in the input stays a row with a null value**, so
+"we looked and it was not called" is visible rather than inferred from a row's absence.
+Inferred and germline nodes produce no rows at all: an ancestor has no isotype, and the
+drawing will not colour one either, even if asked to.
+
+Two views, and each says which it is
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:func:`~vdjtools.lineage.to_graphviz` writes its own caption into the graph, so the
+declaration survives the image being pasted into a slide:
+
+===============  =====================================================================
+``view``         what the geometry means
+===============  =====================================================================
+``topology``     Edge length carries no information; substitutions are on the labels.
+``phylogram``    One rank step = one substitution. The other axis is still layout.
+===============  =====================================================================
+
+It returns ``(dot, legend)``, and the legend is a frame listing only the shapes and colours
+the drawing actually uses — a figure key that exists only in prose is the first thing lost
+when the picture moves. Colours are ColorBrewer Set2, with its grey reserved for *unknown*
+rather than spent on a value, so an unannotated node is a visible category.
+
+.. note::
+
+   **Nodes are unlabelled by default, and that default came from looking at the output.** A
+   node id is a sequencing read name and a collapsed node is all of them joined; Graphviz
+   sizes a circle to its text, so labelled nodes become the largest objects in a real figure
+   and the topology disappears behind them. ``node_label="id"`` restores them for a small
+   tree. The ids are in the node and membership tables, where they can be read.
+
+   A phylogram is as tall as the family is deep: one real family with a 55-substitution branch
+   renders 1,051 x 4,586 pt. That is correct. Use ``topology`` for a slide — scaling the long
+   branch down to fit is the one thing neither view will do.
+
+Shrinking a big tree, out loud
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:func:`~vdjtools.lineage.to_graphviz` **refuses** a tree larger than ``max_nodes`` instead of
+drawing part of one. Cropping and letting the frame imply the rest is how a long branch
+disappears. :func:`~vdjtools.lineage.collapse_subtrees` is the declared alternative: it folds
+maximal clades of at least ``min_size`` nodes that are uniform in the label being looked at —
+never across that label — and returns the reduced tree **and** a provenance frame naming every
+node it folded. The complete tree stays in the node, edge and membership tables either way.
+
+:func:`~vdjtools.lineage.render` shells out to Graphviz for SVG or PDF. If Graphviz is not
+installed it raises and names what to install; it never writes nothing and warns, which is how
+a stale figure ends up in a manuscript.
+
+For the compartment side of a figure — sampled input, retained counts, and "not detected in
+sampled blood" against "blood was not sampled" — see :ref:`lineage-occupancy`, which already
+carries those as data.
+
+
 Command line
 ------------
 
@@ -536,6 +619,7 @@ Command line
    vdjtools lineage persistence clones.tsv --label timepoint \
        --order d0,d14,d28 -o persistence.tsv
    vdjtools lineage spectrum   clones.tsv --bins 20 --per-clone -o spectrum.tsv
+   vdjtools lineage export     clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.

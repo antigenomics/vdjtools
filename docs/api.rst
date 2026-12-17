@@ -637,6 +637,16 @@ Germline-rooted trees, parsimony ancestral reconstruction, switch counting, Newi
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.export``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Membership, node and edge tables, declared clade collapse, Graphviz DOT and vector rendering.
+
+.. automodule:: vdjtools.lineage.export
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.spectrum``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

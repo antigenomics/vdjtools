@@ -2244,6 +2244,86 @@ def lineage_spectrum(
     _write(sites, out)
 
 
+@lineage_app.command("export")
+def lineage_export(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out_dir: Path = typer.Option(..., "--out-dir", "-o", help="Directory for the tables, the "
+                                                              "DOT and the legend."),
+    annotate: Optional[str] = typer.Option(None, "--annotate", help="Comma-separated per-"
+                                                                    "sequence columns to carry "
+                                                                    "into the annotation table "
+                                                                    "and colour the first of "
+                                                                    "them in the drawing."),
+    view: str = typer.Option("topology", help="`topology` (edge length means nothing) or "
+                                              "`phylogram` (one rank step = one substitution)."),
+    clone: Optional[str] = typer.Option(None, "--clone", help="Which family to draw. Default "
+                                                              "is the largest."),
+    collapse: int = typer.Option(0, "--collapse", help="Fold uniform clades of at least this "
+                                                       "many nodes, recording every one in "
+                                                       "collapsed.tsv. 0 folds nothing."),
+    max_nodes: int = typer.Option(400, help="Refuse to draw a bigger tree rather than crop it."),
+    node_label: str = typer.Option("none", help="`none` keeps nodes a readable uniform size; "
+                                                "`id` writes each node's sequence ids into it, "
+                                                "which only reads on a small tree."),
+    image: Optional[Path] = typer.Option(None, "--image", help="Also render the DOT to this "
+                                                               "vector file with Graphviz."),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Export trees as auditable tables plus one Graphviz drawing and its legend.
+
+    Writes `nodes.tsv`, `edges.tsv`, `membership.tsv` and, with `--annotate`,
+    `annotations.tsv` -- the complete machine-readable record, whatever the drawing shows.
+    The DOT states in its own caption what its geometry means, so that cannot be lost when
+    the image is pasted somewhere else.
+    """
+    from vdjtools.lineage import (collapse_subtrees, edge_table, family_trees, membership,
+                                  node_annotations, node_table, render, to_graphviz)
+    df = _read_airr_flat(path, n_rows)
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    if not trees:
+        raise typer.BadParameter(f"no family reached min_size={min_size}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    _write(node_table(trees), out_dir / "nodes.tsv")
+    _write(edge_table(trees), out_dir / "edges.tsv")
+    _write(membership(trees, df), out_dir / "membership.tsv")
+    columns = [c.strip() for c in annotate.split(",")] if annotate else []
+    if columns:
+        _write(node_annotations(trees, df, columns=columns), out_dir / "annotations.tsv")
+
+    if clone is not None and clone not in trees:
+        raise typer.BadParameter(f"no family {clone!r}; have {sorted(trees)[:5]}")
+    drawn = trees[clone] if clone is not None else max(trees.values(), key=len)
+    labels = None
+    if columns:
+        by_id = dict(zip(df["sequence_id"].to_list(), df[columns[0]].to_list()))
+        labels = {}
+        for node in drawn.nodes["node_id"].to_list():
+            seen = {by_id.get(part) for part in node.split("|")} - {None}
+            if len(seen) == 1:
+                labels[node] = str(seen.pop())
+    sizes = None
+    if collapse:
+        drawn, provenance = collapse_subtrees(drawn, min_size=collapse, labels=labels)
+        _write(provenance, out_dir / "collapsed.tsv")
+        sizes = dict(zip(provenance["node_id"].to_list(),
+                         provenance["n_observations"].to_list()))
+        _info(f"folded {provenance['node_id'].n_unique()} clade(s), "
+              f"{provenance.height} nodes; the full tree is still in nodes.tsv")
+    dot, legend = to_graphviz(drawn, view=view, annotation=labels, sizes=sizes,
+                              max_nodes=max_nodes, node_label=node_label,
+                              title=drawn.clone_id)
+    (out_dir / "tree.dot").write_text(dot + "\n")
+    _write(legend, out_dir / "legend.tsv")
+    _info(f"{len(trees)} trees; drew {drawn.clone_id} ({len(drawn)} nodes) → "
+          f"{out_dir / 'tree.dot'}")
+    if image is not None:
+        render(dot, image)
+        _info(f"rendered → {image}")
+
+
 @lineage_app.command("genotype")
 def lineage_genotype(
     path: Path = typer.Argument(..., help="AIRR table with alignment columns and gene calls."),

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from .compartment import (OCCUPANCY_STATUS, PERSISTENCE_STATUS,
                           compartment_summary, persistence)
+from .export import (PALETTE, STATE_SOURCES, UNKNOWN_COLOUR, collapse_subtrees, edge_table,
+                     membership, node_annotations, node_table, render, to_graphviz)
 from .families import (AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHOLD, auto_threshold,
                        clonal_families, distance_to_nearest, gene_of, mutation_frequency)
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
@@ -42,6 +44,9 @@ __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V
            "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
            "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT",
            "node_labels", "node_observations",
+           "membership", "node_table", "edge_table", "node_annotations",
+           "collapse_subtrees", "to_graphviz", "render", "STATE_SOURCES", "PALETTE",
+           "UNKNOWN_COLOUR",
            "compartment_summary", "persistence", "OCCUPANCY_STATUS",
            "PERSISTENCE_STATUS",
            "read_lineage", "genotype_candidates", "apply_genotype_mask",

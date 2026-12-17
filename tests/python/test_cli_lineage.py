@@ -353,3 +353,39 @@ def test_spectrum_takes_the_mrca_root(clonal, tmp_path):
 def test_per_clone_without_bins_is_refused(clonal):
     result = runner.invoke(app, ["lineage", "spectrum", str(clonal), "--per-clone"])
     assert result.exit_code != 0
+
+
+def test_export_writes_the_whole_auditable_set(clonal, tmp_path):
+    out = tmp_path / "export"
+    run("lineage", "export", str(clonal), "-o", str(out), "--annotate", "tissue,timepoint")
+    for name in ("nodes.tsv", "edges.tsv", "membership.tsv", "annotations.tsv", "legend.tsv"):
+        assert (out / name).stat().st_size > 0
+    assert (out / "tree.dot").read_text().startswith("digraph")
+    # Every input sequence is in the membership map exactly once.
+    m = read(out / "membership.tsv").filter(pl.col("sequence_id").is_not_null())
+    assert sorted(m["sequence_id"].to_list()) == sorted(read(clonal)["sequence_id"].to_list())
+
+
+def test_export_renders_a_vector_file_when_graphviz_is_there(clonal, tmp_path):
+    import shutil
+    if shutil.which("dot") is None:
+        pytest.skip("Graphviz is not installed")
+    out, svg = tmp_path / "export", tmp_path / "tree.svg"
+    run("lineage", "export", str(clonal), "-o", str(out), "--image", str(svg))
+    assert svg.stat().st_size > 0
+
+
+def test_export_declares_a_collapse_rather_than_doing_it_quietly(clonal, tmp_path):
+    out = tmp_path / "export"
+    run("lineage", "export", str(clonal), "-o", str(out), "--collapse", "2")
+    if (out / "collapsed.tsv").exists():
+        prov = read(out / "collapsed.tsv")
+        assert {"node_id", "collapsed_node", "n_nodes", "n_observations"} <= set(prov.columns)
+    # Whatever was folded for the picture, the full tree is still in the tables.
+    assert read(out / "nodes.tsv").height == 2 * 5        # two families, germline + four nodes
+
+
+def test_export_names_an_unknown_clone(clonal, tmp_path):
+    result = runner.invoke(app, ["lineage", "export", str(clonal), "-o",
+                                 str(tmp_path / "e"), "--clone", "nosuch"])
+    assert result.exit_code != 0
