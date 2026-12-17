@@ -439,6 +439,85 @@ null.
    API returns no such column and ``persistence`` cannot be called without an explicit order.
 
 
+.. _lineage-spectrum:
+
+The site frequency spectrum
+---------------------------
+
+A repertoire-wide mutation frequency says how much a sample hypermutated. It does not say
+whether a family's mutations are **shared** — carried by most of its members, so they arose
+early and every later cell inherited them — or **private** to single members. That shape is
+what :func:`~vdjtools.lineage.site_spectrum` reports:
+
+.. code-block:: python
+
+   from vdjtools.lineage import site_spectrum, spectrum_bins, branch_events, family_trees
+
+   sites = site_spectrum(df)                       # one row per distinct mutation per family
+   spectrum_bins(sites, bins=20, by=("clone_id",))
+   branch_events(family_trees(df))                 # how often each one arose
+
+Three things the table keeps apart, because collapsing any of them loses a real distinction:
+
+**A mutation is a position and a pair of bases.** ``(position, ancestral_base, derived_base)``
+is the identity, so two members carrying different derived bases at one position are two
+sites. Pooling them would report a frequency no substitution actually has. On 34 published
+lineage families, 65 positions carry more than one derived base.
+
+**The denominator is per site.** ``n_callable`` is how many of the family's members could be
+read at that position and travels with every row, so a frequency of 1.0 over two covered
+members is never mistaken for one over forty. ``n_family`` is beside it.
+
+**A weight is not a count of sequences.** Any of ``duplicate_count``, ``umi_count`` and
+``cell_count`` present in the input adds ``<weight>_carrying``, ``<weight>_callable`` and
+``<weight>_frequency``; the unweighted columns are untouched, and nothing sums them together.
+
+``rs_class`` is decided from the germline codon with that one position substituted, so it is a
+property of the site rather than of a carrier, and it is null exactly when the germline codon
+could not be read.
+
+Carriers are not origins
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``n_sequences`` is **presence**: how many members carry the mutation. A mutation carried by
+thirty members of one family may have arisen once and been inherited twenty-nine times.
+:func:`~vdjtools.lineage.branch_events` counts the tree edges that change the base instead,
+and joins the spectrum on the mutation identity. On the same 34 families the median site is
+carried by **4 members per origin**, and the most-carried one is in **40 members from a single
+origin** — so a spectrum read as a count of mutational events would be wrong by that factor.
+
+A row that does not join has an event whose ancestral base is not the germline's: the site
+mutated more than once along one lineage, which is information rather than a mismatch.
+
+Choosing the root
+~~~~~~~~~~~~~~~~~
+
+``root="germline"`` counts every substitution the family ever accumulated, so a position fixed
+throughout has frequency 1. ``root="mrca"`` counts from the family's most recent common
+ancestor, so the fixed ones vanish and only within-family diversification is left. The root is
+recorded in the output on every row, because it changes what a mutation is.
+
+On an MST the MRCA is the lowest node whose subtree holds every member, which is either the
+germline or a sequence somebody read — so it carries no reconstructed and no ambiguous bases.
+A parsimony ancestor would, and an ambiguity in the root of a spectrum silently drops the
+sites it covers.
+
+.. note::
+
+   Measured on 34 published lineage families (272 sequences, 1,348 distinct mutations):
+   **51.1 % of sites are fixed** in their family and 27.2 % are singletons, a strongly
+   U-shaped spectrum. Rooting on the MRCA leaves 628 sites, **none of them fixed** — which is
+   the definition working, not a filter.
+
+.. warning::
+
+   Nothing here is the published piN/piS, a named paper's spectrum recipe, or any selection
+   statistic. Those carry their own pseudocount and opportunity conventions, and a mode named
+   after a paper that has not been checked against that paper's own code would be a borrowed
+   constant wearing the paper's name. For selection see
+   :func:`~vdjtools.lineage.selection`, which states its own targeting model.
+
+
 Command line
 ------------
 
@@ -456,6 +535,7 @@ Command line
        --compartments blood,tumour -o occupancy.tsv
    vdjtools lineage persistence clones.tsv --label timepoint \
        --order d0,d14,d28 -o persistence.tsv
+   vdjtools lineage spectrum   clones.tsv --bins 20 --per-clone -o spectrum.tsv
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.

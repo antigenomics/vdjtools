@@ -2202,6 +2202,48 @@ def lineage_persistence(
                        order=[t.strip() for t in order.split(",")]), out)
 
 
+@lineage_app.command("spectrum")
+def lineage_spectrum(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    root: str = typer.Option("germline", help="Count mutations from the germline, or from "
+                                              "each family's most recent common ancestor "
+                                              "(`mrca`), which drops what the whole family "
+                                              "shares."),
+    bins: int = typer.Option(0, help="Emit the binned spectrum with this many frequency bins "
+                                     "instead of the per-site table. 0 keeps the sites."),
+    per_clone: bool = typer.Option(False, "--per-clone", help="Bin each family separately."),
+    column: str = typer.Option("frequency", help="Which frequency to bin: the unweighted one, "
+                                                 "or `<weight>_frequency` for a weighted one."),
+    events: Optional[Path] = typer.Option(None, "--events", help="Also write how many times "
+                                                                 "each substitution arose on "
+                                                                 "the tree."),
+    max_position: Optional[int] = typer.Option(None, help="Truncate the alignment here."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Site frequency spectrum of somatic hypermutation, one row per distinct mutation.
+
+    A mutation's identity is its position and its pair of bases; two derived bases at one
+    position are two sites, never pooled. Each site carries its own callable denominator, so a
+    frequency of 1 on two covered members is not mistaken for one on forty.
+    """
+    from vdjtools.lineage import branch_events, family_trees, site_spectrum, spectrum_bins
+    df = _read_airr_flat(path, n_rows)
+    if clone_column not in df.columns:
+        raise typer.BadParameter(f"{clone_column!r} is not a column; have {df.columns}")
+    sites = site_spectrum(df, clone_column=clone_column, root=root, max_position=max_position)
+    if events is not None:
+        _write(branch_events(family_trees(df, clone_column=clone_column, min_size=2)), events)
+    if bins:
+        sites = spectrum_bins(sites, bins=bins, column=column,
+                              by=("clone_id",) if per_clone else ())
+    elif per_clone:
+        raise typer.BadParameter("--per-clone only applies with --bins; the site table is "
+                                 "already per clone")
+    _write(sites, out)
+
+
 @lineage_app.command("genotype")
 def lineage_genotype(
     path: Path = typer.Argument(..., help="AIRR table with alignment columns and gene calls."),

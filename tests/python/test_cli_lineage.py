@@ -322,3 +322,34 @@ def test_persistence_refuses_an_order_that_omits_a_timepoint(clonal):
 def test_persistence_without_an_order_is_not_callable(clonal):
     result = runner.invoke(app, ["lineage", "persistence", str(clonal), "--label", "timepoint"])
     assert result.exit_code != 0
+
+
+def test_spectrum_writes_a_site_table(clonal, tmp_path):
+    out = tmp_path / "s.tsv"
+    run("lineage", "spectrum", str(clonal), "-o", str(out))
+    got = read(out)
+    assert {"clone_id", "position", "ancestral_base", "derived_base", "n_sequences",
+            "n_callable", "frequency", "root"} <= set(got.columns)
+    assert set(got["root"].to_list()) == {"germline"}
+    assert all(float(f) <= 1.0 for f in got["frequency"].to_list())
+
+
+def test_spectrum_bins_and_writes_branch_events(clonal, tmp_path):
+    out, ev = tmp_path / "b.tsv", tmp_path / "e.tsv"
+    run("lineage", "spectrum", str(clonal), "--bins", "5", "--per-clone",
+        "--events", str(ev), "-o", str(out))
+    got = read(out)
+    assert got.height == 2 * 5                      # two families, five bins each
+    assert {"clone_id", "bin_index", "lower", "upper", "n_sites"} <= set(got.columns)
+    assert {"n_events", "n_ambiguous_edges"} <= set(read(ev).columns)
+
+
+def test_spectrum_takes_the_mrca_root(clonal, tmp_path):
+    out = tmp_path / "m.tsv"
+    run("lineage", "spectrum", str(clonal), "--root", "mrca", "-o", str(out))
+    assert set(read(out)["root"].to_list()) == {"mrca"}
+
+
+def test_per_clone_without_bins_is_refused(clonal):
+    result = runner.invoke(app, ["lineage", "spectrum", str(clonal), "--per-clone"])
+    assert result.exit_code != 0

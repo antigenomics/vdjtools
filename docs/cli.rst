@@ -386,6 +386,13 @@ hypermutation rather than one clonotype.
        ``--order`` the timepoints in **sampling order** -- required, because names sort
        alphabetically rather than chronologically.
 
+   * - ``spectrum``
+     - Site frequency spectrum of hypermutation, one row per distinct mutation per family,
+       each with its own callable denominator. ``--root`` picks ``germline`` or ``mrca``;
+       ``--bins`` emits the binned spectrum and ``--per-clone`` bins each family separately;
+       ``--column`` chooses a weighted frequency; ``--events`` also writes how many times each
+       substitution arose on the tree.
+
    * - ``genotype``
      - Positions that look like a germline allele difference rather than hypermutation.
        ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
@@ -406,6 +413,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
    vdjtools lineage compartment clones.tsv --label tissue --compartments blood,tumour -o occ.tsv
    vdjtools lineage persistence clones.tsv --label timepoint --order d0,d14,d28 -o pers.tsv
+   vdjtools lineage spectrum  clones.tsv --bins 20 --per-clone --events ev.tsv -o sfs.tsv
    vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell
