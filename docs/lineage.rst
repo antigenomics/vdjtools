@@ -125,6 +125,91 @@ Without a model the expectation is flat, and on real data that does not merely w
 signal: it **reverses the sign** of the CDR result. The measurement is recorded in
 :mod:`vdjtools.lineage.selection`.
 
+.. _lineage-branch-counting:
+
+Counting carriers, or counting events
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Every rate above divides mutations carried by a sequence by opportunities in that sequence. On
+a clonal family those carriers are not independent observations: a mutation that arose once,
+early, is counted again in every descendant that inherited it. Measured on 34 published
+families, the median site is carried by 4.0 sequences for each time it arose.
+
+:func:`~vdjtools.lineage.branch_profile` returns the same two tables counted on the **branches**
+of a tree — the child's alignment against its parent's — so each substitution is counted once,
+where it happened. It feeds :func:`~vdjtools.lineage.selection` and
+:func:`~vdjtools.lineage.profile_summary` unchanged, and ``--on branch`` reaches it from
+``lineage profile`` and ``lineage selection``.
+
+.. code-block:: python
+
+   from vdjtools.lineage import branch_profile, family_trees, selection
+
+   selection(branch_profile(family_trees(df)), model=targeting)
+
+Three things change with it, and the third is the reason to use it. Classification is decided
+from the **parent's** codon, which is the state the substitution acted on — on a twice-mutated
+codon that is not the germline's codon. The 5-mer context likewise comes from the parent, so a
+hotspot an earlier mutation created is a hotspot for the branches below it and not for the ones
+above. And the opportunity denominator counts each ancestor once per child, which is how often
+it was at risk.
+
+**What that costs, measured.** 34 published families, 272 sequences, against a targeting model
+fitted on an independent 1,999-record panel:
+
+.. list-table::
+   :header-rows: 1
+
+   * - region
+     - carrier sigma
+     - carrier 95 % interval
+     - branch sigma
+     - branch 95 % interval
+   * - cdr1
+     - +0.4496
+     - 0.3014 to 0.5979
+     - -0.1173
+     - -0.4142 to 0.1795
+   * - cdr2
+     - +0.4923
+     - 0.3728 to 0.6118
+     - +0.2956
+     - -0.0083 to 0.5996
+   * - fwr1
+     - -0.4892
+     - -0.6017 to -0.3767
+     - -0.4226
+     - -0.6367 to -0.2084
+   * - fwr2
+     - -0.1538
+     - -0.2691 to -0.0385
+     - -0.3580
+     - -0.6103 to -0.1056
+   * - fwr3
+     - -0.0485
+     - -0.1291 to 0.0322
+     - -0.4035
+     - -0.5962 to -0.2109
+
+Counting events instead of carriers removes 80 % of the apparent observations — 7,260 down to
+1,438, a factor of 5.05 — and the intervals widen by 1.90x to 2.54x. The region ordering is
+unchanged (cdr2 above cdr1, both above every framework region, fwr1 lowest), so the conclusion
+the figure is usually drawn for survives. What does not survive at this cohort size is the
+precision: cdr1's interval moves from clear of zero to spanning it. That is not evidence
+against selection in cdr1 — it is the estimator declining to claim a resolution that 149
+independent events cannot support, where 814 correlated carriers appeared to.
+
+.. note::
+
+   The sign reversal recorded above for a **flat** expectation is a separate measurement, made
+   per sequence on 1,999 records, and nothing here re-measures it. These two tables are both
+   fitted against a targeting model; the only thing that changes between them is what counts
+   as an observation.
+
+Branch counting inherits the topology's assumptions — it is the parsimony answer on the tree it
+is given, not a likelihood estimate of a substitution rate — and it needs clonal families, so
+``--on branch`` refuses an input without a ``clone_id`` column rather than inventing one.
+
 
 Clonal families
 ---------------
