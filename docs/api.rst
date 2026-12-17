@@ -617,6 +617,16 @@ Clonal family inference by bucket-and-threshold single linkage.
    :undoc-members:
    :show-inheritance:
 
+``vdjtools.lineage.trees``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Germline-rooted trees, parsimony ancestral reconstruction, switch counting, Newick and DOT.
+
+.. automodule:: vdjtools.lineage.trees
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 ``vdjtools.lineage.schema``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

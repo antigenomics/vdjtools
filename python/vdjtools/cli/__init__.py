@@ -2061,3 +2061,80 @@ def lineage_families(
         keep = ["sequence_id", *buckets, "clone_id", "clone_size", "junction_threshold"]
         res = res.select([c for c in dict.fromkeys(keep) if c in res.columns])
     _write(res, out)
+
+
+@lineage_app.command("trees")
+def lineage_trees(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id and alignment columns."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Edge table (TSV/Parquet)."),
+    newick: Optional[Path] = typer.Option(None, help="Write one Newick tree per line, "
+                                                     "`clone_id<TAB>newick`."),
+    dot: Optional[Path] = typer.Option(None, help="Write Graphviz DOT for the largest family."),
+    method: str = typer.Option("mst", help="'mst' keeps every node observed; 'nj' adds "
+                                           "unobserved internal ancestors."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id", help="Family column."),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Build germline-rooted lineage trees, one per clonal family."""
+    from vdjtools.lineage import ancestral, family_trees, to_dot, to_newick
+    trees = family_trees(_read_airr_flat(path, n_rows), method=method, min_size=min_size,
+                         clone_column=clone_column)
+    if not trees:
+        _info(f"no family reached min_size={min_size}; nothing to build")
+    _info(f"{len(trees)} trees, {sum(len(t) for t in trees.values())} nodes total")
+    frames = []
+    for clone, tree in trees.items():
+        anc = ancestral(tree).select("node_id", "reconstructed", "n_ambiguous")
+        frames.append(tree.edges.with_columns(pl.lit(clone).alias("clone_id"))
+                      .join(anc.rename({"node_id": "child"}), on="child", how="left")
+                      .select("clone_id", "parent", "child", "distance", "reconstructed",
+                              "n_ambiguous"))
+    _write(pl.concat(frames) if frames else pl.DataFrame(
+        schema={"clone_id": pl.String, "parent": pl.String, "child": pl.String,
+                "distance": pl.Int64, "reconstructed": pl.Boolean, "n_ambiguous": pl.Int64}), out)
+    if newick is not None:
+        newick.write_text("".join(f"{c}\t{to_newick(t)}\n" for c, t in trees.items()))
+        _info(f"wrote {len(trees)} Newick trees → {newick}")
+    if dot is not None and trees:
+        biggest = max(trees.values(), key=len)
+        dot.write_text(to_dot(biggest) + "\n")
+        _info(f"wrote DOT for {biggest.clone_id} ({len(biggest)} nodes) → {dot}")
+
+
+@lineage_app.command("switches")
+def lineage_switches(
+    path: Path = typer.Argument(..., help="AIRR table with clone_id, alignments and a label."),
+    label_column: str = typer.Option(..., "--label", help="Discrete per-sequence trait: tissue, "
+                                                          "timepoint, isotype."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o"),
+    method: str = typer.Option("mst", help="Tree topology, as in `lineage trees`."),
+    min_size: int = typer.Option(2, help="Skip families smaller than this."),
+    clone_column: str = typer.Option("clone_id"),
+    n_rows: Optional[int] = typer.Option(None),
+) -> None:
+    """Count the fewest label changes each family's tree requires (parsimony).
+
+    A count, not a test: it says what the tree requires, not whether that is more or fewer
+    switches than chance would give.
+    """
+    from vdjtools.lineage import family_trees, switch_count
+    df = _read_airr_flat(path, n_rows)
+    if label_column not in df.columns:
+        raise typer.BadParameter(f"{label_column!r} is not a column; have {df.columns}")
+    trees = family_trees(df, method=method, min_size=min_size, clone_column=clone_column)
+    by_id = dict(zip(df["sequence_id"].to_list(), df[label_column].to_list()))
+    frames = []
+    for tree in trees.values():
+        # A node id is the pipe-joined list of the observations that collapsed onto it; a node
+        # whose observations disagree about the label has no single label and stays unlabelled,
+        # which parsimony is free to resolve at least cost.
+        labels = {}
+        for node in tree.nodes["node_id"].to_list():
+            seen = {by_id.get(part) for part in node.split("|")} - {None}
+            if len(seen) == 1:
+                labels[node] = seen.pop()
+        frames.append(switch_count(tree, labels))
+    _write(pl.concat(frames) if frames else pl.DataFrame(
+        schema={"clone_id": pl.String, "n_switches": pl.Int64, "n_labelled": pl.Int64,
+                "n_nodes": pl.Int64, "n_states": pl.Int64}), out)

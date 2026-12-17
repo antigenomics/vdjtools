@@ -157,6 +157,73 @@ How it measures against published clonal-inference methods on a simulated benchm
 things that comparison does not license, are recorded in :mod:`vdjtools.lineage.families`.
 
 
+Lineage trees
+-------------
+
+A clonal family's natural shape is a tree rooted at the **germline** — the unmutated
+rearrangement every member descends from. Having the germline makes the root known rather than
+estimated, which is the one thing B-cell phylogenetics has that most phylogenetics does not.
+
+.. code-block:: python
+
+   from vdjtools.lineage import family_trees, ancestral, to_newick, switch_count
+
+   trees = family_trees(df, method="mst")        # one per clone_id
+   tree = trees["C1"]
+   ancestral(tree)                               # per-node states
+   to_newick(tree)
+
+Two topologies answer different questions. ``method="mst"`` builds the minimum spanning tree over
+the germline and the observed sequences and orients it away from the germline, so every node is
+something actually sequenced and an observed sequence can be the ancestor of another — which in a
+B-cell lineage is often true. For symmetric edge weights the MST oriented from a root *is* the
+minimum spanning arborescence from that root, so this is exact rather than a heuristic.
+
+``method="nj"`` builds a bifurcating tree by neighbour joining with the germline as outgroup. Its
+internal nodes are **unobserved**, and that is the point: a plasma cell's antibody need not be in
+the sampled repertoire, so an inferred intermediate is a legitimate candidate rather than an
+artefact.
+
+.. note::
+
+   Ancestral reconstruction here is **maximum parsimony**, and that is a deliberate ceiling.
+   Parsimony on a rooted tree is exact, cheap and deterministic, and it does not pretend to a
+   substitution model it has not fitted. Maximum-likelihood ancestors under a codon model are a
+   different claim and belong to a backend that fits one. Where parsimony cannot decide a
+   position, the reconstructed sequence carries an IUPAC ambiguity code rather than a guess —
+   a reconstructed ancestor that silently invents residues is a sequence somebody will search a
+   mass spectrum against.
+
+:func:`~vdjtools.lineage.from_newick` reads trees built elsewhere, so a topology from another
+method can go through the same switch counting and export. ``root=`` re-roots an unrooted tree on
+the germline tip, which is what turns a phylogeny into a lineage.
+
+
+Compartment switching
+---------------------
+
+:func:`~vdjtools.lineage.switch_count` counts the fewest label changes a family's tree requires,
+for any discrete per-node trait — tissue, timepoint, isotype:
+
+.. code-block:: python
+
+   switch_count(tree, {"seq1": "blood", "seq2": "tumour"})
+
+A family confined to one compartment scores 0; one whose members alternate scores high. Nodes
+with no label — inferred ancestors, or observations that could not be typed — are free to take
+whatever label costs least, which is what makes the count a minimum.
+
+.. warning::
+
+   **This is a count, not a test.** It says what the tree requires, not whether that is more or
+   fewer switches than chance would give; that needs a null model this does not build and should
+   not choose for you. It is also not the published PS/SP switch statistics, which are a
+   different quantity from a different method — do not report it as those.
+
+How the trees and switch counts compare against published lineage trees is recorded in
+:mod:`vdjtools.lineage.trees`.
+
+
 Command line
 ------------
 
@@ -168,6 +235,8 @@ Command line
    vdjtools lineage selection  airr.tsv --targeting mutability.tsv -o selection.tsv
    vdjtools lineage families   airr.tsv --distances -o distances.tsv
    vdjtools lineage families   airr.tsv --threshold 0.12 -o families.tsv
+   vdjtools lineage trees      clones.tsv --method nj --newick trees.nwk -o edges.tsv
+   vdjtools lineage switches   clones.tsv --label tissue -o switches.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.
 Progress and warnings go to stderr, so the tables pipe cleanly.

@@ -19,10 +19,14 @@ from .schema import MASK_REASONS, STATUSES, manifest
 from .selection import expected_replacement, selection
 from .targeting import (MOTIFS, TargetingModel, fit_targeting, load_targeting, motif_contexts,
                         motif_enrichment, targeting_weights)
+from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_positions,
+                    family_trees, from_newick, lineage_tree, switch_count, to_dot, to_newick)
 
 __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",
            "TargetingModel", "fit_targeting", "load_targeting", "targeting_weights",
            "motif_enrichment", "motif_contexts", "MOTIFS",
            "selection", "expected_replacement",
-           "clonal_families", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD"]
+           "clonal_families", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD",
+           "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
+           "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT"]
