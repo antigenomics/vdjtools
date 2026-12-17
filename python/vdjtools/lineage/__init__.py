@@ -15,6 +15,9 @@ from __future__ import annotations
 
 from .families import DEFAULT_THRESHOLD, clonal_families, distance_to_nearest, gene_of
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, profile, profile_summary, region_map)
+from .read import (GENOTYPE_FREQUENCY, GENOTYPE_MIN_OBSERVATIONS, REQUIRED_COLUMNS,
+                   alignment_report, apply_genotype_mask, genotype_candidates,
+                   read_lineage)
 from .schema import MASK_REASONS, STATUSES, manifest
 from .selection import expected_replacement, selection
 from .targeting import (MOTIFS, TargetingModel, fit_targeting, load_targeting, motif_contexts,
@@ -29,4 +32,7 @@ __all__ = ["profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V
            "selection", "expected_replacement",
            "clonal_families", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD",
            "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
-           "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT"]
+           "consensus", "discriminating_positions", "to_newick", "to_dot", "from_newick", "ROOT",
+           "read_lineage", "genotype_candidates", "apply_genotype_mask",
+           "alignment_report", "REQUIRED_COLUMNS", "GENOTYPE_FREQUENCY",
+           "GENOTYPE_MIN_OBSERVATIONS"]

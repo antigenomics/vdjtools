@@ -377,6 +377,12 @@ hypermutation rather than one clonotype.
        discrete trait (tissue, timepoint, isotype). A **count, not a test**. Takes the same
        ``--method``, ``--min-size`` and ``--clone-column``.
 
+   * - ``genotype``
+     - Positions that look like a germline allele difference rather than hypermutation.
+       ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
+       counts each clone once, ``--min-observations`` and ``--min-frequency`` set the floors,
+       ``--report`` prints the alignment report first.
+
 ``--n-rows`` on every one of them reads only the first N rows, for a quick look at a large file.
 
 .. code-block:: bash
@@ -389,6 +395,7 @@ hypermutation rather than one clonotype.
    vdjtools lineage families  airr.tsv --threshold 0.12 --bucket-by v_call,j_call -o fam.tsv
    vdjtools lineage trees     clones.tsv --method nj --newick trees.nwk --dot biggest.dot -o edges.tsv
    vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
+   vdjtools lineage genotype  airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 Single cell
 -----------

@@ -157,6 +157,67 @@ How it measures against published clonal-inference methods on a simulated benchm
 things that comparison does not license, are recorded in :mod:`vdjtools.lineage.families`.
 
 
+Reading the data, and the germline it was called against
+--------------------------------------------------------
+
+:func:`~vdjtools.lineage.read_lineage` reads an AIRR table **without collapsing anything**.
+This matters enough to be a separate function: :func:`vdjtools.io.read` collapses duplicate
+``(v_call, j_call, junction)`` rows into clonotypes, which is right for repertoire statistics
+and wrong here — two sequences with the same junction and different mutations are two
+observations of hypermutation, and collapsing them discards exactly the signal this subpackage
+measures.
+
+.. code-block:: python
+
+   from vdjtools.lineage import read_lineage, alignment_report
+
+   df = read_lineage("airr.tsv")
+   df.lineage_dropped        # rows with no usable alignment
+   alignment_report(df)      # lengths, gaps, clones -- before anything is computed
+
+.. _lineage-genotype:
+
+The genotype gate
+-----------------
+
+An SHM profile is a comparison against an assigned germline allele, so it is only as good as
+that assignment. When a subject carries a V allele the reference does not have, every sequence
+assigned to the nearest reference allele scores a mutation at every position where the two
+differ. The result is a fully populated, entirely plausible mutation profile — of an allele
+difference rather than of hypermutation. Nothing about the numbers says so.
+
+The signature is **sharing**. Hypermutation is private to a lineage, so an independent sequence
+rarely carries the same mutation as another; a germline difference is carried by every sequence
+using that allele.
+
+.. code-block:: python
+
+   from vdjtools.lineage import profile, genotype_candidates, apply_genotype_mask
+
+   tables = profile(df)
+   suspect = genotype_candidates(tables, calls=df, subject_column="subject_id",
+                                 clone_column="clone_id")
+   tables = apply_genotype_mask(tables, suspect, calls=df)
+
+.. warning::
+
+   **Pass** ``clone_column``. Clonally related sequences share mutations by *descent*, so one
+   expanded clone contributes its private mutations once per member; at the default 50%
+   threshold a single clone that is half the sequences using an allele makes every one of its
+   mutations look like a germline difference. With ``clone_column`` each clone counts once.
+
+   Without one the function still runs — a dataset may genuinely have no clonal structure — but
+   it records ``counted="sequences"`` in the result, so the weaker basis travels with the
+   numbers rather than being recoverable only from the call site.
+
+``subject_column`` matters for the same kind of reason: a polymorphism belongs to a person, so
+pooling subjects dilutes a real difference toward its population frequency and can hide it.
+
+Masking moves the position out of the numerator **and** the denominator together. The
+opportunity row stays, marked not callable with ``mask_reason="germline_genotype"``, so how much
+was gated is still readable off the table afterwards.
+
+
 Lineage trees
 -------------
 
@@ -237,6 +298,7 @@ Command line
    vdjtools lineage families   airr.tsv --threshold 0.12 -o families.tsv
    vdjtools lineage trees      clones.tsv --method nj --newick trees.nwk -o edges.tsv
    vdjtools lineage switches   clones.tsv --label tissue -o switches.tsv
+   vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
 
 ``families`` writes a compact partition by default; ``--full`` keeps every input column.
 Progress and warnings go to stderr, so the tables pipe cleanly.

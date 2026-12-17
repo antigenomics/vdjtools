@@ -219,3 +219,39 @@ def test_min_size_reaches_the_tree_builder(clonal, tmp_path):
     out = tmp_path / "e.tsv"
     run("lineage", "trees", str(clonal), "--min-size", "99", "-o", str(out))
     assert read(out).height == 0
+
+
+def test_genotype_finds_a_shared_position(tmp_path):
+    germ = GERMLINE
+    rows = []
+    for i in range(20):
+        s = list(germ)
+        s[9] = "T" if germ[9] != "T" else "A"          # shared: a germline difference
+        s[30 + i] = "T" if germ[30 + i] != "T" else "A"  # private
+        rows.append({"sequence_id": f"s{i}", "sequence_alignment": "".join(s),
+                     "germline_alignment": germ, "v_call": "IGHV1-2*01",
+                     "clone_id": f"c{i}", "subject_id": "d1"})
+    path = tmp_path / "g.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    out = tmp_path / "cand.tsv"
+    run("lineage", "genotype", str(path), "--clone", "clone_id", "-o", str(out))
+    got = read(out)
+    assert got.height == 1
+    assert int(got["position"][0]) == 10
+    assert got["counted"][0] == "clones"
+
+
+def test_genotype_subject_and_thresholds_reach_the_call(tmp_path):
+    germ = GERMLINE
+    rows = [{"sequence_id": f"s{i}", "sequence_alignment": germ[:9] + "T" + germ[10:],
+             "germline_alignment": germ, "v_call": "IGHV1-2*01", "clone_id": f"c{i}",
+             "subject_id": "d1"} for i in range(6)]
+    path = tmp_path / "g2.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    low, high = tmp_path / "lo.tsv", tmp_path / "hi.tsv"
+    run("lineage", "genotype", str(path), "--clone", "clone_id", "--subject", "subject_id",
+        "--min-observations", "6", "-o", str(low))
+    run("lineage", "genotype", str(path), "--clone", "clone_id", "--min-observations", "50",
+        "-o", str(high))
+    assert read(low).height == 1
+    assert read(high).height == 0
