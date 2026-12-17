@@ -367,6 +367,16 @@ hypermutation rather than one clonotype.
        ``--full`` keeps every input column; ``--max-bucket`` refuses a bucket whose quadratic
        comparison would be too large.
 
+   * - ``trees``
+     - Germline-rooted lineage tree per family, as an edge table. ``--method`` picks ``mst``
+       (every node observed) or ``nj`` (adds unobserved internal ancestors); ``--newick`` and
+       ``--dot`` additionally write those formats; ``--min-size`` skips small families;
+       ``--clone-column`` names the family column.
+   * - ``switches``
+     - Fewest label changes each family's tree requires, by parsimony. ``--label`` names the
+       discrete trait (tissue, timepoint, isotype). A **count, not a test**. Takes the same
+       ``--method``, ``--min-size`` and ``--clone-column``.
+
 ``--n-rows`` on every one of them reads only the first N rows, for a quick look at a large file.
 
 .. code-block:: bash
@@ -377,6 +387,8 @@ hypermutation rather than one clonotype.
    vdjtools lineage selection airr.tsv --targeting mutability.tsv --by region -o sel.tsv
    vdjtools lineage families  airr.tsv --distances -o distances.tsv
    vdjtools lineage families  airr.tsv --threshold 0.12 --bucket-by v_call,j_call -o fam.tsv
+   vdjtools lineage trees     clones.tsv --method nj --newick trees.nwk --dot biggest.dot -o edges.tsv
+   vdjtools lineage switches  clones.tsv --label tissue -o switches.tsv
 
 Single cell
 -----------

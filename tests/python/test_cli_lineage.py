@@ -149,3 +149,73 @@ def test_bucket_by_reaches_the_bucketing(airr, tmp_path):
 def test_an_oversized_bucket_fails_loudly_through_the_cli(airr):
     result = runner.invoke(app, ["lineage", "families", str(airr), "--max-bucket", "2"])
     assert result.exit_code != 0
+
+
+@pytest.fixture
+def clonal(tmp_path):
+    """A frame with two real families and a per-sequence compartment label."""
+    germ = GERMLINE
+    rows, cid = [], 0
+    for family, base_pos in enumerate((0, 40)):
+        for k in range(4):
+            seq = list(germ)
+            for p in range(base_pos, base_pos + 1 + k):
+                seq[p] = "T" if germ[p] != "T" else "A"
+            rows.append({"sequence_id": f"f{family}s{k}", "clone_id": f"C{family}",
+                         "sequence_alignment": "".join(seq), "germline_alignment": germ,
+                         "tissue": "blood" if k < 2 else "tumour"})
+            cid += 1
+    path = tmp_path / "clonal.tsv"
+    pl.DataFrame(rows).write_csv(path, separator="\t")
+    return path
+
+
+def test_trees_writes_an_edge_table(clonal, tmp_path):
+    out = tmp_path / "e.tsv"
+    run("lineage", "trees", str(clonal), "-o", str(out))
+    got = read(out)
+    assert set(got["clone_id"].to_list()) == {"C0", "C1"}
+    assert {"parent", "child", "distance", "reconstructed"} <= set(got.columns)
+
+
+def test_trees_writes_newick_and_dot(clonal, tmp_path):
+    nwk, dot = tmp_path / "t.nwk", tmp_path / "t.dot"
+    run("lineage", "trees", str(clonal), "-o", str(tmp_path / "e.tsv"),
+        "--newick", str(nwk), "--dot", str(dot))
+    lines = nwk.read_text().strip().split("\n")
+    assert len(lines) == 2
+    for line in lines:
+        clone, tree = line.split("\t")
+        assert clone in ("C0", "C1")
+        assert tree.endswith("germline;")
+        assert tree.count("(") == tree.count(")")
+    assert dot.read_text().startswith("digraph")
+
+
+def test_the_nj_method_reaches_the_result(clonal, tmp_path):
+    mst, nj = tmp_path / "m.tsv", tmp_path / "n.tsv"
+    run("lineage", "trees", str(clonal), "--method", "mst", "-o", str(mst))
+    run("lineage", "trees", str(clonal), "--method", "nj", "-o", str(nj))
+    # nj adds unobserved internal nodes, so it must have more edges and something reconstructed.
+    assert read(nj).height > read(mst).height
+    assert "true" in [v.lower() for v in read(nj)["reconstructed"].to_list()]
+
+
+def test_switches_counts_per_family(clonal, tmp_path):
+    out = tmp_path / "s.tsv"
+    run("lineage", "switches", str(clonal), "--label", "tissue", "-o", str(out))
+    got = read(out)
+    assert set(got["clone_id"].to_list()) == {"C0", "C1"}
+    assert all(int(v) >= 1 for v in got["n_switches"].to_list())
+    assert all(int(v) == 2 for v in got["n_states"].to_list())
+
+
+def test_switches_names_a_missing_label_column(clonal):
+    result = runner.invoke(app, ["lineage", "switches", str(clonal), "--label", "nosuch"])
+    assert result.exit_code != 0
+
+
+def test_min_size_reaches_the_tree_builder(clonal, tmp_path):
+    out = tmp_path / "e.tsv"
+    run("lineage", "trees", str(clonal), "--min-size", "99", "-o", str(out))
+    assert read(out).height == 0
