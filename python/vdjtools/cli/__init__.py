@@ -2482,6 +2482,14 @@ def lineage_genotype(
     min_frequency: float = typer.Option(0.5, help="Share of observations carrying the mutation."),
     report: bool = typer.Option(False, "--report",
                                 help="Print the alignment report before gating."),
+    genotype: Optional[Path] = typer.Option(None, "--genotype",
+                                            help="A donor genotype: arda's genotype TSV, or any "
+                                                 "one-column file of allele names. Restricts "
+                                                 "every call to the alleles the donor carries "
+                                                 "and writes the result beside the original, "
+                                                 "instead of searching for candidates."),
+    organism: str = typer.Option("human", help="Reference the genotype's alleles are checked "
+                                               "against."),
     n_rows: Optional[int] = typer.Option(None),
 ) -> None:
     """Find positions that look like a germline allele difference rather than hypermutation.
@@ -2490,12 +2498,32 @@ def lineage_genotype(
     reference lacks makes every sequence using it score a mutation at every differing position,
     which is a fully populated and entirely plausible profile of the wrong thing.
     """
-    from vdjtools.lineage import alignment_report, genotype_candidates, profile, read_lineage
+    from vdjtools.lineage import (alignment_report, genotype_candidates, genotype_digest,
+                                  load_genotype, profile, read_lineage, restrict_genotype)
     df = read_lineage(path, n_rows=n_rows)
     if df.lineage_dropped:
         _info(f"dropped {df.lineage_dropped} rows with no usable alignment")
     if report:
         _info(alignment_report(df).to_dicts()[0])
+    if genotype is not None:
+        # A genotype somebody already has is not a thing to re-infer. Restrict, report what the
+        # restriction did, and stop -- the candidate search below answers the other question,
+        # which is what the genotype did NOT name.
+        g = load_genotype(genotype, organism=organism)
+        got = restrict_genotype(df, g, column=allele_column, organism=organism)
+        n_alleles = sum(len(a) for a in g.values())
+        counts = dict(got["genotype_status"].value_counts().iter_rows())
+        _info(f"genotype digest {genotype_digest(g)[:16]}, "
+              f"{n_alleles} allele{'' if n_alleles == 1 else 's'} over "
+              f"{len(g)} gene{'' if len(g) == 1 else 's'}")
+        _info(" · ".join(f"{k} {counts.get(k, 0)}"
+                         for k in ("not_genotyped", "unchanged", "narrowed", "contradicted")))
+        if counts.get("contradicted"):
+            _info("NOTE: a contradicted row names only alleles of genotyped genes, none of them "
+                  "carried. A gene whose rate of this stands out against its neighbours is the "
+                  "sharpest sign the genotype itself is wrong.")
+        _write(got, out)
+        return
     if clone_column is None:
         _info("NOTE: counting sequences, not clones. Members of one clone share mutations by "
               "descent, so an expanded clone can look like a germline difference. Pass --clone "

@@ -25,7 +25,9 @@ from .families import (clone_germline, AUTO_BOUNDS, AUTO_OFFSET, DEFAULT_THRESHO
                        clonal_families, distance_to_nearest, gene_of, mutation_frequency)
 from .mutations import (IMGT_V_LENGTH, IMGT_V_REGIONS, branch_profile, profile,
                         profile_summary, region_map)
-from .read import (GENOTYPE_FREQUENCY, GENOTYPE_MIN_OBSERVATIONS, REQUIRED_COLUMNS,
+from .read import (GENOTYPE_STATUS, genotype_digest, load_genotype,
+                   restrict_genotype,
+                   GENOTYPE_FREQUENCY, GENOTYPE_MIN_OBSERVATIONS, REQUIRED_COLUMNS,
                    alignment_report, apply_genotype_mask, genotype_candidates,
                    read_lineage)
 from .schema import MASK_REASONS, STATUSES, manifest
@@ -58,6 +60,8 @@ __all__ = ["branch_profile",
            "compartment_summary", "persistence", "OCCUPANCY_STATUS",
            "PERSISTENCE_STATUS",
            "read_lineage", "genotype_candidates", "apply_genotype_mask",
+           "load_genotype", "restrict_genotype", "genotype_digest",
+           "GENOTYPE_STATUS",
            "alignment_report", "REQUIRED_COLUMNS", "GENOTYPE_FREQUENCY",
            "GENOTYPE_MIN_OBSERVATIONS",
            "fit_codon_model", "codon_selection", "omega_interval", "CodonFit",

@@ -170,8 +170,9 @@ reader to keep it:
 Without ``keep=`` every SHM field is ``nan``, which is the point: a repertoire whose aligner never
 reported identity is not an unmutated repertoire, and the two must not produce the same number.
 
-The motivating application is **tertiary lymphoid structure** detection in tumours — a TLS is an
-ectopic germinal centre. A GC leaves three joint marks and none is sufficient alone:
+The motivating application is **tertiary lymphoid structure** detection in tumours. What these
+fields measure is compatibility with local affinity maturation — a weaker claim than a germinal
+centre, and a much weaker one than a TLS. Three marks, none sufficient alone:
 
 .. list-table::
    :header-rows: 1
@@ -186,17 +187,30 @@ ectopic germinal centre. A GC leaves three joint marks and none is sufficient al
    * - class switching
      - ``frac_switched``
      - an IgM-only infiltrate scores 0
-   * - *active* diversification
+   * - breadth of the mutation spectrum
      - ``switch_shm_gap``, ``shm_entropy``
      - a **resident plasma-cell clone** scores high on both of the above
 
 That last row is why these are reported separately rather than folded into one index. A clone that
-switched and hypermutated somewhere else arrives finished — high load, high switching, no ongoing
-diversification — and a composite score cannot tell it from an active germinal centre. Which of the
-three carries the signal is usually the interesting part, so the composite is yours to make.
+switched and matured somewhere else arrives finished — high load, high switching, one mutation
+level — and a composite score cannot tell it from a repertoire still diversifying locally. Which
+of the three carries the signal is usually the interesting part, so the composite is yours to make.
 
-``weight="freq"`` answers "what fraction of the *cells* are mutated"; ``weight="unique"`` answers
-"what fraction of the *lineages*". In a repertoire with one dominant plasma-cell clone these differ
+Three limits travel with every number here, and none of them is a caveat about precision.
+Mutation and switching record that a cell's ancestors matured, not where or when, so nothing in
+this table places affinity maturation in the tumour rather than in a draining lymph node;
+published TLS work pairs repertoire evidence with tissue localization for that reason. Switching
+in particular is not a germinal-centre read-out — class-switch recombination occurs infrequently
+inside germinal centres and largely precedes GC entry (Roco et al., PMID 31375460). And
+``shm_entropy`` is breadth across *clonotypes*: a repertoire of many unrelated lineages at
+different identities scores as high as one lineage caught mid-diversification. Within-family
+diversification is a different measurement and needs inferred families and a tree —
+:doc:`lineage`.
+
+``weight="freq"`` answers "what fraction of the *reads* are mutated" — read and transcript
+weights, not independent B-cell counts, since one plasma cell contributes many. ``weight="unique"``
+answers "what fraction of the *distinct clonotypes*", which is not the same as lineages: a clonal
+family holds many. In a repertoire with one dominant plasma-cell clone these differ
 enormously, and which you want depends on the question.
 
 Overlap and TCRnet

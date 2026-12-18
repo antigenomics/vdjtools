@@ -353,6 +353,51 @@ The signature is **sharing**. Hypermutation is private to a lineage, so an indep
 rarely carries the same mutation as another; a germline difference is carried by every sequence
 using that allele.
 
+There are two halves to this, and they answer different questions. If the donor's genotype is
+already known, say it; the search below is for what no genotype named.
+
+A genotype you already have
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:func:`~vdjtools.lineage.restrict_genotype` narrows every call to the alleles the donor carries.
+arda owns the measurement — :func:`arda.genotype.infer_genotype` infers one, and the restriction
+itself is :func:`arda.genotype.restrict` — so nothing about which alleles exist is decided here.
+
+:func:`~vdjtools.lineage.load_genotype` takes any of three routes, and they are interchangeable:
+arda's mapping, a genotype TSV, or a plain list of allele names. **None of them requires arda to
+have inferred anything**; an OGRDB-style set somebody typed is as good an input as one arda
+measured, and it is checked against the reference so that a typo stops the run rather than
+silently restricting nothing.
+
+.. code-block:: python
+
+   from vdjtools.lineage import genotype_digest, load_genotype, manifest, restrict_genotype
+
+   donor = load_genotype("donor_genotype.tsv")          # or ["IGHV1-2*02", ...], or arda's dict
+   df = restrict_genotype(df, donor)                    # adds v_call_genotyped, genotype_status
+   prov = manifest(genotype_source="donor_genotype.tsv", genotype_digest=genotype_digest(donor))
+
+``genotype_status`` keeps four outcomes apart, and the first two are the ones usually collapsed:
+
+``not_genotyped``
+   the genotype says nothing about this gene, so the call is untouched. A refusal to answer is
+   not a contradiction.
+``unchanged``
+   the genotype names this gene and agrees with the call.
+``narrowed``
+   the usual case, and the point of the exercise.
+``contradicted``
+   every allele named belongs to a genotyped gene and none is carried. ``v_call_genotyped`` is
+   **empty** — a value, not a dropped row, so a consumer answers it per row. Its per-gene rate is
+   also the sharpest available check that the genotype itself is right: a genotype that lost a
+   carried allele makes one gene's rate spike while its neighbours sit at the error floor.
+
+Reading ``not_genotyped`` as ``unchanged`` is how a genotype that covered a third of a repertoire
+comes to read as one that agreed with all of it.
+
+A difference no genotype named
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 .. code-block:: python
 
    from vdjtools.lineage import profile, genotype_candidates, apply_genotype_mask
@@ -884,6 +929,7 @@ Expected replacement frequency                    :func:`~vdjtools.lineage.expec
 Selection as a log-odds ratio against targeting   :func:`~vdjtools.lineage.selection`
 Selection as omega, codon substitution model      :func:`~vdjtools.lineage.fit_codon_model`
 Lineage trees and ancestral reconstruction        :func:`~vdjtools.lineage.family_trees`
+Restriction to a known donor genotype             :func:`~vdjtools.lineage.restrict_genotype`
 Individual genotype from the data                 :func:`~vdjtools.lineage.genotype_candidates`
 Mutation spectra over a family                    :func:`~vdjtools.lineage.site_spectrum`
 Compartment occupancy and persistence             :func:`~vdjtools.lineage.compartment_summary`

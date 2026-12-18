@@ -116,7 +116,7 @@ before selecting it. Model parameters remain unchanged; never cache computed Pge
 
 The `generate` CLI defaults to native sampling for bundled isalgo models and
 reference sampling for legacy sources/custom paths. The Python
-`vdjtools.model.generate.generate` primitive defaults to reference sampling.
+`vdjtools.model.generate` primitive defaults to reference sampling.
 For large new draws select `engine="native", threads=0`. Native draws are
 CPU-count invariant, but reference and native engines use different seeded streams.
 

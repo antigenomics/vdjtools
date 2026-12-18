@@ -8,9 +8,9 @@ vdjtools
    V(D)J model, and reduce a whole repertoire to one comparable feature vector.
 
 vdjtools is a Python library and a command-line tool. It reads the output of every common
-repertoire pipeline into one canonical `AIRR <https://docs.airr-community.org/>`_ table backed by
-`polars <https://pola.rs>`_. Repertoire analyses consume that schema and return Polars
-result tables, so results feed into the next step without a format converter.
+repertoire pipeline into one canonical `AIRR <https://docs.airr-community.org/>`_ table, and
+every analysis takes that table and returns another, so results feed into the next step
+without a format converter.
 
 .. grid:: 1 2 2 2
    :gutter: 3
@@ -160,8 +160,8 @@ Choose your path
 Performance
 -----------
 
-Native Pgen, generation, EM and batched rarefaction kernels are reached through pybind11;
-the surrounding analytics use Python, NumPy and Polars. Engine comparisons use identical
+Pgen, generation, EM and batched rarefaction have native engines, selected with ``engine=``;
+every other analysis is pure Python. Engine comparisons use identical
 probability tables and raw germlines, with a strict relative tolerance and zero absolute
 tolerance. Imported germline repairs and an OLGA insertion-workspace boundary can change
 comparisons with unmodified OLGA; see :ref:`olga-caveats`.

@@ -278,3 +278,71 @@ def test_the_report_counts_gaps_and_clones():
     got = alignment_report(df)
     assert got["n_with_gaps"].item() == 1
     assert got["n_clones"].item() == 1
+
+
+# --- #251: a donor genotype arrives by one of three routes, and all three are the same thing ---
+
+
+def _genotype_tsv(tmp_path):
+    p = tmp_path / "genotype.tsv"
+    p.write_text("allele\nIGHV1-2*02\nIGHV1-2*04\nIGHV3-23*01\n")
+    return p
+
+
+def test_the_three_genotype_routes_give_one_genotype(tmp_path):
+    from vdjtools.lineage import genotype_digest, load_genotype
+
+    names = load_genotype(["IGHV1-2*02", "IGHV1-2*04", "IGHV3-23*01"])
+    from_file = load_genotype(_genotype_tsv(tmp_path))
+    from_mapping = load_genotype(dict(names))
+    assert names == from_file == from_mapping
+    # The digest is over the alleles, so it cannot record which route was taken.
+    assert genotype_digest(names) == genotype_digest(from_file) == genotype_digest(from_mapping)
+
+
+def test_an_allele_the_reference_cannot_call_is_refused(tmp_path):
+    from vdjtools.lineage import load_genotype
+
+    with pytest.raises(ValueError, match="could never be called"):
+        load_genotype(["IGHV1-2*02", "IGHV1-2*99"])
+    # ... and the check is skippable for a caller working off another reference.
+    assert "IGHV1-2" in load_genotype(["IGHV1-2*99"], organism=None)
+
+
+def test_an_empty_genotype_is_refused_rather_than_restricting_nothing():
+    from vdjtools.lineage import load_genotype
+
+    with pytest.raises(ValueError, match="empty genotype"):
+        load_genotype([])
+
+
+def test_not_genotyped_and_unchanged_are_different_answers():
+    from vdjtools.lineage import restrict_genotype
+
+    df = pl.DataFrame({"v_call": ["IGHV1-2*01,IGHV1-2*02", "IGHV1-2*01", "IGHV3-23*01",
+                                  "IGHV4-34*01"]})
+    out = restrict_genotype(df, ["IGHV1-2*02", "IGHV1-2*04", "IGHV3-23*01"])
+    assert out["genotype_status"].to_list() == ["narrowed", "contradicted", "unchanged",
+                                                "not_genotyped"]
+    # A gene the genotype never named keeps its call; a gene it named and contradicts goes empty,
+    # as a value rather than a dropped row.
+    assert out["v_call_genotyped"].to_list() == ["IGHV1-2*02", "", "IGHV3-23*01", "IGHV4-34*01"]
+    assert out.height == df.height
+    # The aligner's own call survives beside the restricted one.
+    assert out["v_call"].to_list() == df["v_call"].to_list()
+
+
+def test_a_restriction_that_removes_nothing_is_byte_identical():
+    from vdjtools.lineage import restrict_genotype
+
+    df = pl.DataFrame({"v_call": ["IGHV1-2*04,IGHV1-2*02"]})
+    out = restrict_genotype(df, ["IGHV1-2*02", "IGHV1-2*04"])
+    assert out["v_call_genotyped"][0] == "IGHV1-2*04,IGHV1-2*02"
+    assert out["genotype_status"][0] == "unchanged"
+
+
+def test_restrict_genotype_names_a_missing_call_column():
+    from vdjtools.lineage import restrict_genotype
+
+    with pytest.raises(ValueError, match="missing column 'v_call'"):
+        restrict_genotype(pl.DataFrame({"sequence_id": ["a"]}), ["IGHV1-2*02"])

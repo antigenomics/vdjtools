@@ -139,7 +139,7 @@ def test_em_recovers_p_nd2():
     """Closed-loop: generate tandem data from a known model → EM recovers P(n_D=2) from a wrong init."""
     from vdjtools.model import generate
     from vdjtools.model.infer import infer
-    reads = [r.upper() for r in generate.generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
+    reads = [r.upper() for r in generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
                                                   1500, seed=11)["junction_nt"].to_list()]
     fitted, _ = infer(_tiny_dd_model(p_nd2=0.15, pdel_full_only=False), reads, max_iter=25, init="template")
     nd = dict(zip(fitted.tables["n_d"]["n_d"].to_list(), fitted.tables["n_d"]["p"].to_list()))
@@ -198,7 +198,7 @@ def test_native_dd_em_recovers_p_nd2():
     from vdjtools.model import generate
     from vdjtools.model.infer import infer_native
     pytest.importorskip("vdjtools._core")
-    reads = [r.upper() for r in generate.generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
+    reads = [r.upper() for r in generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
                                                   1500, seed=11)["junction_nt"].to_list()]
     fitted, _ = infer_native(_tiny_dd_model(p_nd2=0.15, pdel_full_only=False), reads, max_iter=25, init="template")
     nd = dict(zip(fitted.tables["n_d"]["n_d"].to_list(), fitted.tables["n_d"]["p"].to_list()))
@@ -211,7 +211,7 @@ def test_dd_anchor_and_prior_regularize_and_match():
     from vdjtools.model import generate
     from vdjtools.model.infer import infer, infer_native
     pytest.importorskip("vdjtools._core")
-    reads = [r.upper() for r in generate.generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
+    reads = [r.upper() for r in generate(_tiny_dd_model(p_nd2=0.35, pdel_full_only=False),
                                                   1200, seed=11)["junction_nt"].to_list()]
     gate = [i % 2 == 0 for i in range(len(reads))]  # allow D-D on half the reads
 
@@ -329,7 +329,7 @@ def test_dd_backward_compatible_on_trd():
     m = from_olga(OLGA / "human_T_delta", locus="TRD")
     prep0 = pgen.prepare(m)
     prep_dd0 = pgen.prepare(to_dd(m, p_nd2=0.0))
-    seqs = [s.upper() for s in generate.generate(m, 20, seed=3)["junction_nt"].to_list()]
+    seqs = [s.upper() for s in generate(m, 20, seed=3)["junction_nt"].to_list()]
     checked = 0
     for s in seqs:
         p1 = pgen.pgen_nt(prep0, s)
@@ -400,7 +400,7 @@ def test_dd_full_native_support_and_single_d_untouched():
     from vdjtools.model import generate, infer, native
     m = from_olga(OLGA / "human_T_delta", locus="TRD")
     m_dd = to_dd(m, p_nd2=0.1)
-    s = generate.generate(m, 1, seed=1)["junction_nt"][0].upper()
+    s = generate(m, 1, seed=1)["junction_nt"][0].upper()
     # nt Pgen, aa Pgen, Hamming-1, v/j-agnostic, generation, native EM — all native, none raise.
     # (aa D-D numerical correctness vs the Python reference / Σnt is test_aa_dd_equals_nt_sum; the
     # pure-Python aa D-D is intractable on real-length TRD, so it is not exercised here.)
@@ -408,7 +408,7 @@ def test_dd_full_native_support_and_single_d_untouched():
     assert native.pgen_aa(m_dd, "CAAAF", mismatches=1) >= 0.0       # native Hamming-1 D-D
     assert native.pgen_aa(m_dd, "CAAAF", v=None, j=None) >= 0.0     # native v/j-agnostic D-D
     assert native.pgen_nt(m_dd, s) >= 0.0
-    assert generate.generate(m_dd, 3, seed=1).height == 3
+    assert generate(m_dd, 3, seed=1).height == 3
     assert infer.infer_native(m_dd, [s], max_iter=1)[0].tables["n_d"].height == 2
     # to_dd(p_nd2=0) is generatively single-D → native stays byte-identical to the single-D model.
     m_dd0 = to_dd(m, p_nd2=0.0)
@@ -425,7 +425,7 @@ def test_dd_default_for_d_loci():
     pytest.importorskip("vdjtools._core")
     assert DD_DEFAULT_LOCI == {"TRB", "TRD", "IGH"}
     m = from_olga(OLGA / "human_T_delta", locus="TRD")
-    df = generate.generate(m, 30, seed=3)
+    df = generate(m, 30, seed=3)
     seqs = [s.upper() for s in df["junction_nt"]]
     mk = gene_masks(m, df["v_call"].to_list(), df["j_call"].to_list())
     dd, _ = infer_native(m, seqs, masks=mk, max_iter=1)                 # default → D-D
@@ -439,7 +439,7 @@ def test_generate_dd_fraction_and_scoreable():
     scoreable by the native D-D Pgen (closed-loop consistency needed for D-D EM)."""
     from vdjtools.model import generate, native
     m = _tiny_dd_model(p_nd2=0.4, pdel_full_only=False)
-    df = generate.generate(m, 4000, seed=1)
+    df = generate(m, 4000, seed=1)
     assert df["d2_call"].is_not_null().mean() == pytest.approx(0.4, abs=0.03)  # ~ P(n_D=2)
     tand = df.filter(df["d2_call"].is_not_null()).head(20)
     assert all(native.pgen_nt(m, r["junction_nt"].upper(), r["v_call"], r["j_call"]) > 0

@@ -21,6 +21,7 @@ from .io import (
     save_model,
     set_marginals,
 )
+from .generate import generate, prepare_generation
 from .model import Model
 from .native import codon_origin_posterior_batch, n_region_posterior_batch, best_aa_scenarios, best_aa_scenarios_batch, gene_to_allele, pgen_aa, pgen_aa_batch
 from .reference import (
@@ -91,5 +92,7 @@ __all__ = [
     "codon_origin_posterior_batch",
     "gene_to_allele",
     "pgen_aa",
+    "generate",
+    "prepare_generation",
     "pgen_aa_batch",
 ]

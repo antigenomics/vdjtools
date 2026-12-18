@@ -1,23 +1,37 @@
 """Somatic hypermutation summary statistics for B-cell repertoires.
 
 SHM is what makes a BCR repertoire a different object from a TCR repertoire. A T cell's V gene is
-germline for life; a B cell's is rewritten in the germinal centre, and the *pattern* of that
+germline for life; a B cell's is rewritten during affinity maturation, and the *pattern* of that
 rewriting is the readout — how much, on which isotypes, and how evenly spread.
 
-The motivating application is **tertiary lymphoid structure** detection in tumours. A TLS is an
-ectopic germinal centre, and a germinal centre leaves three joint marks on the local BCR
-repertoire, none of which is sufficient alone:
+The motivating application is **tertiary lymphoid structure** detection in tumours. What these
+summaries measure is compatibility with local affinity maturation, which is a weaker claim than
+a germinal centre and a much weaker one than a TLS. Three marks, none sufficient alone:
 
-1. **mutated V genes** — GC-experienced B cells carry SHM; naive infiltrate does not;
-2. **class switching** — IgG/IgA over IgM/IgD, which happens in the GC;
-3. **intraclonal diversification** — one lineage present at several mutation levels at once,
-   because the GC is actively diversifying it rather than having imported a finished clone.
+1. **mutated V genes** — a V alignment below germline identity. Mutation records that a cell's
+   ancestors went through affinity maturation. It does not say where, and it does not say when.
+2. **class switching** — IgG/IgA over IgM/IgD. Switching is *not* a germinal-centre read-out:
+   class-switch recombination occurs infrequently inside germinal centres and largely precedes
+   GC entry (Roco et al., PMID 31375460).
+3. **breadth of the mutation spectrum** — several V-alignment identities present at once across
+   the repertoire. This is a spectrum over clonotypes and is **not** within-family
+   diversification, which needs inferred clonal families and a tree (:mod:`vdjtools.lineage`).
+   A repertoire of many unrelated lineages at different identities scores exactly as high.
 
 A tumour with passively infiltrating naive B cells scores high on none. A tumour with a
-*resident* plasma-cell clone scores high on 1 and 2 but not 3. Only an active GC scores on all
-three, which is why the switched-versus-unswitched SHM gap and the diversification breadth are
-reported separately rather than folded into one index — the composite is the caller's to make,
-and which of the three is doing the work is the interesting part.
+*resident* plasma-cell clone scores high on 1 and 2 but not 3. None of the three, alone or
+together, establishes that a TLS is present, that it is organized as a germinal centre, or that
+maturation happened in the tumour rather than in a draining lymph node — published TLS studies
+pair repertoire and expression evidence with tissue localization for exactly that reason
+(Cabrita et al., PMID 31942071; Helmink et al., PMID 31942075). The three are reported separately
+rather than folded into one index because which of them is doing the work is the interesting
+part, and the composite is the caller's to make.
+
+**A clonotype with no V identity is unavailable, not unmutated.** It is absent from the
+denominator of every identity statistic rather than counted as germline; ``n_identity`` reports
+that denominator, and the isotype fractions carry their own, over clonotypes with any isotype
+call. Weights are read or transcript weights and are **not** independent B-cell counts — one
+plasma cell contributes many.
 
 What this module does **not** do is call clonal lineages. That needs junction clustering
 (:mod:`vdjtools.overlap`) and is a different, heavier computation; ``shm_spectrum`` gives the
@@ -102,13 +116,16 @@ def shm_summary(df: pl.DataFrame, *, weight: str = "freq",
             V identity within each class.
         ``switch_shm_gap``
             ``mean_identity_unswitched - mean_identity_switched``: how much more mutated the
-            switched compartment is. Positive under a working GC. This is the field that
-            separates an active germinal centre from a resident plasma-cell clone, because a
-            clone that switched and mutated elsewhere arrives with both arms already mutated.
+            switched compartment is. Positive when the switched clonotypes are the more
+            mutated ones. A clone that switched and matured elsewhere arrives with both arms
+            already mutated, so its gap is small — which narrows the possibilities without
+            establishing where or when maturation happened.
         ``shm_entropy``
             Shannon entropy (nats) of the mutation-level distribution over 20 bins of identity.
-            High when one repertoire holds several mutation levels at once -- intraclonal
-            diversification -- and low when it is uniformly germline *or* uniformly mutated.
+            High when one repertoire holds several mutation levels at once, low when it is
+            uniformly germline *or* uniformly mutated. This is spectrum breadth over clonotypes;
+            it does not require the levels to belong to one lineage, so it is not a measure of
+            within-family diversification.
         ``n_identity``
             Clonotypes with a usable identity, so a caller can see what the rest rests on.
     """

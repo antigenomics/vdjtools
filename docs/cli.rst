@@ -441,7 +441,9 @@ hypermutation rather than one clonotype.
      - Positions that look like a germline allele difference rather than hypermutation.
        ``--allele`` picks the call to group by, ``--subject`` keeps people apart, ``--clone``
        counts each clone once, ``--min-observations`` and ``--min-frequency`` set the floors,
-       ``--report`` prints the alignment report first.
+       ``--report`` prints the alignment report first. With ``--genotype`` it does the other
+       half instead: restricts every call to the alleles a known donor genotype carries and
+       writes ``v_call_genotyped`` and ``genotype_status`` beside the original.
 
 ``--n-rows`` on every one of them reads only the first N rows, for a quick look at a large file.
 

@@ -28,14 +28,14 @@
 </b></p>
 
 Read receptor tables, measure diversity and overlap, fit recombination models,
-and export statistical feature tables or published corpus signatures. vdjtools is
-a Python/C++ rewrite of the original Groovy/Java tool, using AIRR column names and
-Polars frames. arda supplies the germline reference and seqtree supplies native sequence search.
+reconstruct B-cell lineages, and export statistical feature tables or published
+corpus signatures. Every analysis takes an AIRR table and returns one, so results
+feed into the next step without a format converter.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas-dark.svg">
   <source srcset="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas-light.svg">
-  <img alt="vdjtools analysis atlas: prepare inputs, summarize repertoires, measure diversity, describe sequences, compare samples, model recombination, resolve paired cells, build cohort features and reconstruct B-cell lineage trees, with the antigenomics tools it works with." src="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas.png" width="100%">
+  <img alt="vdjtools analysis atlas: prepare inputs, summarize repertoires, measure diversity, describe sequences, compare samples, model recombination, resolve paired cells, build cohort features and reconstruct B-cell lineage trees, with the upstream and downstream tools it works with." src="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas.png" width="100%">
 </picture>
 
 ## Choose an analysis

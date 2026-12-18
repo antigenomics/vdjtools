@@ -15,7 +15,7 @@ for dark in (False, True):
     bg, ink, soft, line = ('#1a2332','#eef2f7','#9cadbf','#354254') if dark else ('#ffffff','#1a2332','#54657a','#e6e9ee')
     teal = '#25c39d' if dark else '#168b78'
     amber = '#ffbd59' if dark else '#b17b20'
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1680" viewBox="0 0 1200 1680" role="img" aria-labelledby="title desc"><title id="title">VDJtools: immune-repertoire analysis</title><desc id="desc">A schematic workflow from bulk and paired receptor tables to nine analysis types, ending with B-cell lineage trees, and a row of the antigenomics tools vdjtools works with. Charts are schematic except the recorded VDJdb motif example; the logo shows observed-residue frequency differences against V/J/length-matched background.</desc><rect width="1200" height="1680" fill="{bg}"/><g font-family="Arial, Helvetica, sans-serif">']
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1610" viewBox="0 0 1200 1610" role="img" aria-labelledby="title desc"><title id="title">VDJtools: immune-repertoire analysis</title><desc id="desc">A schematic workflow from bulk and paired receptor tables to nine analysis types, ending with B-cell lineage trees, then the upstream tool that maps repertoire sequencing data and the downstream tools that consume the results. Charts are schematic except the recorded VDJdb motif example; the logo shows observed-residue frequency differences against V/J/length-matched background.</desc><rect width="1200" height="1610" fill="{bg}"/><g font-family="Arial, Helvetica, sans-serif">']
     def text(x,y,s,size=20,color=None,anchor='start',weight='400'):
         out.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color or ink}" text-anchor="{anchor}" font-weight="{weight}">{escape(s)}</text>')
     def path(d,c=None,w=2,opacity=1):
@@ -174,26 +174,35 @@ for dark in (False, True):
     # Downstream and engine tools, centred below the grid rather than occupying a grid cell:
     # they are what vdjtools talks to, not an analysis it performs. arda and seqtree are
     # dependencies; the other three consume its output.
+    # Upstream and downstream rather than one undifferentiated row: arda is what produces the
+    # input, the other three are what consume the output, and that is the thing a reader needs
+    # to know. seqtree is left out on purpose -- it is a library vdjtools calls, not a stage in
+    # anybody's pipeline.
     path('M45 1352 H1155',line)
     text(600,1398,'Works with',23,anchor='middle',weight='700')
-    text(600,1428,'antigenomics / ISALGO tools  ·  arda and seqtree ship as dependencies',
-         16,soft,anchor='middle')
-    tools=[('arda','germline reference','annotation & markup'),
-           ('seqtree','sequence search','e-values & clustering'),
-           ('VDJmatch','VDJdb specificity','overlap & TCRnet'),
-           ('mirpy','receptor embeddings','repertoire ML'),
-           ('vdjaqp','antibody proteomics','candidate quantification')]
-    cw,gap=196,24
-    x0=(1200-(len(tools)*cw+(len(tools)-1)*gap))//2
-    for j,(name,l1,l2) in enumerate(tools):
-        x=x0+j*(cw+gap)
-        out.append(f'<rect x="{x}" y="1456" width="{cw}" height="104" rx="14" fill="none" '
+    up=[('arda','T- and B-cell repertoire','sequencing data mapping')]
+    down=[('mirpy','receptor embeddings','repertoire ML'),
+          ('VDJmatch','VDJdb specificity','overlap & TCRnet'),
+          ('vdjaqp','antibody proteomics','candidate quantification')]
+    uw,dw,gap,span=230,212,22,56
+    block=len(down)*dw+(len(down)-1)*gap
+    x0=(1200-(uw+span+block))//2
+
+    def chip(x,w,name,l1,l2):
+        out.append(f'<rect x="{x}" y="1456" width="{w}" height="104" rx="14" fill="none" '
                    f'stroke="{line}" stroke-width="2"/>')
-        text(x+cw//2,1492,name,21,teal,anchor='middle',weight='700')
-        text(x+cw//2,1518,l1,14,soft,anchor='middle')
-        text(x+cw//2,1540,l2,14,soft,anchor='middle')
+        text(x+w//2,1492,name,21,teal,anchor='middle',weight='700')
+        text(x+w//2,1518,l1,14,soft,anchor='middle')
+        text(x+w//2,1540,l2,14,soft,anchor='middle')
+
+    text(x0+uw//2,1436,'upstream',15,soft,anchor='middle',weight='700')
+    chip(x0,uw,*up[0])
+    dx=x0+uw+span
+    text(dx+block//2,1436,'downstream',15,soft,anchor='middle',weight='700')
+    path(f'M{x0+uw+14} 1508 H{dx-12} M{dx-20} 1501 L{dx-12} 1508 {dx-20} 1515',soft,2)
+    for j,(name,l1,l2) in enumerate(down):
+        x=dx+j*(dw+gap)
+        chip(x,dw,name,l1,l2)
         if j:path(f'M{x-gap+4} 1508 H{x-4}',line,2)
-    path('M45 1610 H1155',line)
-    text(600,1650,'Python library  ·  C++ acceleration  ·  CLI  ·  multiprocessing  ·  Polars  ·  Parquet',18,soft,anchor='middle')
     out.append('</g></svg>')
     (ROOT/f'assets/analysis-atlas-{theme}.svg').write_text('\n'.join(out)+'\n')

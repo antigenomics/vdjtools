@@ -27,6 +27,8 @@ with the numbers instead of being recoverable only from the call site.
 """
 from __future__ import annotations
 
+import pathlib
+
 import polars as pl
 
 from .mutations import check_tables
@@ -47,6 +49,134 @@ GENOTYPE_FREQUENCY = 0.5
 
 #: Below this many independent observations the frequency is not worth reading.
 GENOTYPE_MIN_OBSERVATIONS = 10
+
+
+#: Status values :func:`restrict_genotype` writes beside a restricted call.
+GENOTYPE_STATUS = ("not_genotyped", "unchanged", "narrowed", "contradicted")
+
+
+def load_genotype(source, *, organism: str = "human") -> dict[str, tuple[str, ...]]:
+    """``{gene: carried alleles}`` from any of the three ways a donor genotype arrives.
+
+    arda owns what a genotype *is* and whether an allele exists; this function only decides which
+    of its readers to call, so that the three routes below are interchangeable at every entry
+    point that takes a genotype:
+
+    a mapping
+        already in arda's shape -- what :func:`arda.genotype.infer_genotype` returns. Passed
+        through after the same allele check the file route performs.
+    a path
+        a genotype TSV with an ``allele`` column, read by :func:`arda.genotype.read_genotype`.
+        This covers both arda's own output and a one-column list of allele names, because a
+        one-column file with that header is a valid genotype TSV.
+    an iterable of allele names
+        an OGRDB-style allele set, grouped into genes here. **No inference is required of
+        anybody**: a set somebody typed is as good an input as one arda measured.
+
+    A gene *absent* from the result means "not genotyped" and leaves its calls alone; a gene
+    present with alleles that do not include a call's is a contradiction. Those are different
+    answers and :func:`restrict_genotype` keeps them apart.
+
+    ``organism`` validates every allele against the reference and raises on one it cannot call,
+    because a typo in a hand-written allele set restricts nothing and says nothing. Pass
+    ``organism=None`` to skip the check.
+    """
+    from arda.genotype import gene_of, read_genotype, segment_germlines
+
+    if isinstance(source, dict):
+        alleles = [a for group in source.values() for a in group]
+    elif isinstance(source, (str, pathlib.Path)):
+        return read_genotype(source, organism=organism)
+    else:
+        alleles = [str(a).strip() for a in source]
+        alleles = [a for a in alleles if a]
+    if not alleles:
+        raise ValueError("an empty genotype restricts nothing; pass None rather than an empty "
+                         "set, so that 'no genotype' and 'a genotype naming no allele' stay "
+                         "distinguishable")
+    if organism:
+        known = set(segment_germlines(organism, "v"))
+        unknown = sorted({a for a in alleles if a not in known})
+        if unknown:
+            raise ValueError(
+                f"{len(unknown)} allele(s) are not in the {organism} reference and could never "
+                f"be called: {', '.join(unknown[:6])}" + (" ..." if len(unknown) > 6 else ""))
+    out: dict[str, list[str]] = {}
+    for allele in alleles:
+        out.setdefault(gene_of(allele), []).append(allele)
+    return {gene: tuple(sorted(set(group))) for gene, group in out.items()}
+
+
+def genotype_digest(genotype: dict[str, tuple[str, ...]]) -> str:
+    """A stable SHA-256 over the allele set, for :func:`vdjtools.lineage.manifest`.
+
+    Over the *alleles*, not the mapping's repr: the same genotype read from a file, inferred by
+    arda and typed by hand must digest identically, or the field records which route was taken
+    instead of which genotype was used -- and the route is already the ``genotype_source`` field.
+    """
+    import hashlib
+
+    alleles = sorted({a for group in genotype.values() for a in group})
+    return hashlib.sha256("\n".join(alleles).encode()).hexdigest()
+
+
+def restrict_genotype(df: pl.DataFrame, genotype, *, column: str = "v_call",
+                      out_column: str = "v_call_genotyped",
+                      organism: str = "human") -> pl.DataFrame:
+    """Restrict every V call to the alleles the donor carries, through arda.
+
+    A mutation called against an allele the donor does not carry is a false mutation at a fixed
+    position in every sequence using that gene. It survives averaging, it looks exactly like a
+    hotspot, and it propagates into the targeting model, the R/S counts and every branch length
+    derived from them. Restricting the call is the upstream half of that problem;
+    :func:`genotype_candidates` is the downstream half, for a difference no genotype named.
+
+    ``genotype`` is anything :func:`load_genotype` accepts. The restriction itself is
+    :func:`arda.genotype.restrict`, unchanged -- it is arda's measurement and arda's ordering
+    rule, and a second copy here would drift from it.
+
+    Two columns are added and neither replaces ``column``: an aligner's own call stays readable
+    beside the restricted one.
+
+    ``out_column``
+        the restricted call. **Empty** when every allele named belongs to a genotyped gene and
+        none is carried. That is a value and not a dropped row, because the per-gene rate of it
+        is the sharpest available check that the genotype is right.
+    ``genotype_status``
+        one of :data:`GENOTYPE_STATUS`. ``not_genotyped`` and ``unchanged`` both leave the call
+        alone and are **not** the same answer: the first is a gene the genotype says nothing
+        about, the second a gene it names and agrees with. Collapsing them is how a genotype that
+        covered a third of the repertoire comes to read as one that agreed with all of it.
+    """
+    from arda.genotype import gene_of, restrict
+
+    if column not in df.columns:
+        raise ValueError(f"missing column {column!r}; have {df.columns}")
+    genotype = load_genotype(genotype, organism=organism)
+
+    # One decision per distinct call string, not per row: a repertoire has tens of thousands of
+    # rows and hundreds of distinct calls.
+    calls = [c for c in df[column].unique().to_list() if c is not None]
+    restricted, status = {}, {}
+    for call in calls:
+        candidates = tuple(a for a in (x.strip() for x in call.split(",")) if a)
+        if not candidates:
+            restricted[call], status[call] = call, "not_genotyped"
+            continue
+        kept = restrict(candidates, call, genotype)
+        restricted[call] = kept
+        if not any(gene_of(a) in genotype for a in candidates):
+            status[call] = "not_genotyped"
+        elif kept == "":
+            status[call] = "contradicted"
+        elif kept == call:
+            status[call] = "unchanged"
+        else:
+            status[call] = "narrowed"
+    return df.with_columns(
+        pl.col(column).replace_strict(restricted, default=None).alias(out_column),
+        pl.col(column).replace_strict(status, default=None).alias("genotype_status"),
+    )
 
 
 def read_lineage(path, *, n_rows: int | None = None, require=REQUIRED_COLUMNS,
