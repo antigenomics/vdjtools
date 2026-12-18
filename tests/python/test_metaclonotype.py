@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import polars as pl
-import pytest
 
 
 from vdjtools.biomarker import fisher_association, metaclonotypes  # noqa: E402

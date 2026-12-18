@@ -177,7 +177,7 @@ def motif_profile(df: pl.DataFrame, *, shapes=("XXX", "XX_X", "X_XX"), alphabet=
     """
     import numpy as np
     from ..signature.features import WEIGHTS
-    from ..signature.layout import AMINO_ACIDS, IMGT11, MOTIF_SHAPES
+    from ..signature.layout import IMGT11, MOTIF_SHAPES
     from ..io.schema import strip_allele_values
 
     if not shapes or len(set(shapes)) != len(shapes) or any(s not in MOTIF_SHAPES for s in shapes):

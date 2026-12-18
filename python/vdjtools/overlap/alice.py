@@ -38,7 +38,9 @@ from scipy.stats import poisson
 
 from ..biomarker.stats import fdr_bh
 from ..model.selection import ALICE_TRB_SELECTION_Q, selection_mass, selection_factor, load_selection_profile, selection_profile_factors
-from ..model.native import alleles_for as _alleles_for
+# Unused in this module and NOT dead: test_overlap_alice.py imports it from here, so the
+# re-export is the interface. Deleting it as an unused import breaks collection.
+from ..model.native import alleles_for as _alleles_for  # noqa: F401
 from ..io.schema import COUNT, J_CALL, JUNCTION_AA, JUNCTION_NT, LOCUS, V_CALL, add_locus
 
 #: Explicit historical factor; modern defaults use model-specific calibration.

@@ -1,7 +1,6 @@
 """Tests for the VDJtrack capture model + metaclonotype-grouped dynamics."""
 import numpy as np
 import polars as pl
-import pytest
 
 from vdjtools.dynamics import (
     SIZE_CLASSES,

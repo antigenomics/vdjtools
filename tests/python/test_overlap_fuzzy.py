@@ -5,7 +5,6 @@ exact overlap misses; these tests pin that behaviour and the summary metrics.
 """
 import numpy as np
 import polars as pl
-import pytest
 
 from vdjtools.io import schema as S
 from vdjtools import overlap as O

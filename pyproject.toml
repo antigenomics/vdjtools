@@ -99,7 +99,9 @@ test = ["pytest>=7.4", "pytest-cov",
         "tomli>=1.1; python_version<'3.11'"]
 bench = []  # DEPRECATED no-op alias: huggingface_hub (real-data fetch) is a BASE dep.
 docs = ["sphinx>=7", "pydata-sphinx-theme>=0.15", "nbsphinx", "sphinx-design", "sphinx-copybutton"]
-dev = ["ruff", "pytest>=7.4", "pybind11>=2.12,<4"]
+# ruff is PINNED: see [tool.ruff.lint] -- an unpinned linter turns a green repo red on
+# someone else's release. Bump it deliberately, together with any new findings it brings.
+dev = ["ruff==0.17.8", "pytest>=7.4", "pybind11>=2.12,<4"]
 all = ["scikit-learn"]                 # the antigenomics engines (arda-mapper and seqtree) are base deps, not extras
 
 [project.urls]
@@ -137,9 +139,26 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-# Paired short statements (`a = f(); a.load(...)`) and `l`/`O` as loop-local scalars are house
-# style throughout the examples and oracle shims -- not defects.
-ignore = ["E702", "E741", "E731"]
+# DECLARED, not inherited. ruff's default rule set changes between releases: upgrading to 0.17.8
+# during the 5.12.0 audit turned up several hundred I001 (import sorting) and RUF022 (`__all__`
+# not sorted) findings that no commit of ours had caused. A linter whose rules move under you
+# cannot gate anything, so the set is written down here and widened deliberately.
+select = ["E4", "E7", "E9", "F"]
+# Paired short statements (`a = f(); a.load(...)`, `with raises(...):call()`) and `l`/`O` as
+# loop-local scalars are house style throughout the tests, examples and oracle shims -- not
+# defects. E701 is the colon form of the E702 already ignored here, and the compressed one-line
+# `with` in tests/python/test_chain_support.py is exactly that style.
+ignore = ["E701", "E702", "E741", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+# marimo notebooks: a cell is a function returning the names later cells take as arguments, so
+# ruff sees an import used by three other cells as unused and a name marimo renders as dead.
+# Scoped to F rather than excluded outright, so a real E9 syntax error in a notebook still fails.
+"examples/*.py" = ["F401", "F841"]
+# The unused `import vdjtools` is the point: this script proves an installed Windows wheel
+# imports at all, and importing vdjtools FIRST is what establishes the thread limits before
+# NumPy or BLAS come up. Deleting it would remove the thing being smoke-tested.
+"scripts/windows_smoke.py" = ["F401"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

@@ -23,6 +23,23 @@ env:
   RAYON_NUM_THREADS: "1"
 
 jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Pinned, never latest, and deliberately NOT `pip install -e .[dev]`: ruff needs no
+      # build, and resolving the package here would make a lint verdict depend on a compiler.
+      # The version is the one in the `dev` extra -- keep the two in step when bumping.
+      - run: pip install "ruff==0.17.8"
+      # The rule set is declared in [tool.ruff.lint], not inherited from ruff's defaults, so
+      # this gate cannot be moved by somebody else's release. `ruff format` is NOT the house
+      # style here and must never be added: it rewrites 171 files.
+      - run: ruff check .
+
   cpp:
     name: C++ tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
