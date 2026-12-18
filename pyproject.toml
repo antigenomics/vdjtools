@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "vdjtools"  # if the PyPI name is taken, fall back to a distinct dist name (cf. arda -> arda-mapper)
-version = "5.11.0"
+version = "5.12.0"
 description = "TCR/BCR repertoire analysis — Pgen/generation/inference, diversity, overlap, biomarkers (Python + C++)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -61,7 +61,13 @@ dependencies = [
     # `Cdr3Markup.proposed` saying which side was never curated. `annotate_junctions` passes the
     # calls straight through, so a curated corpus that leaves a side out (3,130 of VDJdb's 192,726
     # keys) gets a nucleotide junction and a D here instead of a `FailedBadSegment` and nulls.
-    "arda-mapper>=2.38.4",
+    # >=2.38.8 is a floor for a DIFFERENT reason from the names above, and it is the README
+    # rule rather than an import: 2.38.5-2.38.7 shipped broken Windows MMseqs2 provisioning,
+    # restored in 2.38.8. We publish Windows wheels and advertise arda's annotate path, so a
+    # plain `pip install vdjtools` on Windows has to deliver it. 2.38.6 also fixes junction
+    # amino-acid frame bridging when upstream V indels shift the coding phase, which reaches us
+    # through `markup_batch` -- a wrong aa rendering there is silent and propagates.
+    "arda-mapper>=2.38.8",
     # Native fuzzy search, neighbourhood E-values and error correction.
     "seqtree>=1.3.4,<2",
     # We declare huggingface_hub OURSELVES rather than borrowing seqtree's `[control]` extra:

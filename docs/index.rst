@@ -73,8 +73,8 @@ That is the whole installation. Wheels are prebuilt for CPython 3.10-3.13 on Lin
 (Apple Silicon) and Windows, with the native C++ extension included; a source install compiles it.
 
 Core repertoire analytics and the model engine work from that one command.
-Single-cell bridges and interactive examples use the extras below. The three engines vdjtools delegates to are base dependencies, imported
-lazily so that ``import vdjtools`` stays light:
+Single-cell bridges and interactive examples use the extras below. The two engines vdjtools
+delegates to are base dependencies, imported lazily so that ``import vdjtools`` stays light:
 
 .. list-table::
    :header-rows: 1
@@ -86,8 +86,11 @@ lazily so that ``import vdjtools`` stays light:
      - the germline reference (V/D/J segments and CDR3 anchors), the model engine, annotation
    * - `seqtree <https://github.com/antigenomics/seqtree>`_
      - fuzzy search and e-values: error correction, similarity overlap, TCRnet
-   * - `vdjmatch <https://github.com/antigenomics/vdjmatch>`_
-     - sample overlap, TCRnet, metaclonotypes
+
+Sample overlap, TCRnet and metaclonotypes are computed here, over polars and seqtree.
+`vdjmatch <https://github.com/antigenomics/vdjmatch>`_ is a **downstream** tool that queries
+VDJdb for receptor specificity; it is neither imported nor required by vdjtools, and an earlier
+version of this table wrongly listed it as an engine.
 
 Extras for optional workflows:
 
