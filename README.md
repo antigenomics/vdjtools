@@ -35,7 +35,7 @@ Polars frames. arda supplies the germline reference and seqtree supplies native 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas-dark.svg">
   <source srcset="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas-light.svg">
-  <img alt="vdjtools analysis atlas: prepare inputs, summarize repertoires, measure diversity, describe sequences, compare samples, model recombination, resolve paired cells and build cohort features." src="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas.png" width="100%">
+  <img alt="vdjtools analysis atlas: prepare inputs, summarize repertoires, measure diversity, describe sequences, compare samples, model recombination, resolve paired cells, build cohort features and reconstruct B-cell lineage trees, with the antigenomics tools it works with." src="https://raw.githubusercontent.com/antigenomics/vdjtools/master/assets/analysis-atlas.png" width="100%">
 </picture>
 
 ## Choose an analysis

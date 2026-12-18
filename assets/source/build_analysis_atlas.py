@@ -15,7 +15,7 @@ for dark in (False, True):
     bg, ink, soft, line = ('#1a2332','#eef2f7','#9cadbf','#354254') if dark else ('#ffffff','#1a2332','#54657a','#e6e9ee')
     teal = '#25c39d' if dark else '#168b78'
     amber = '#ffbd59' if dark else '#b17b20'
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1430" viewBox="0 0 1200 1430" role="img" aria-labelledby="title desc"><title id="title">VDJtools: immune-repertoire analysis</title><desc id="desc">A schematic workflow from bulk and paired receptor tables to nine analysis types. Charts are schematic except the recorded VDJdb motif example; the logo shows observed-residue frequency differences against V/J/length-matched background.</desc><rect width="1200" height="1430" fill="{bg}"/><g font-family="Arial, Helvetica, sans-serif">']
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1680" viewBox="0 0 1200 1680" role="img" aria-labelledby="title desc"><title id="title">VDJtools: immune-repertoire analysis</title><desc id="desc">A schematic workflow from bulk and paired receptor tables to nine analysis types, ending with B-cell lineage trees, and a row of the antigenomics tools vdjtools works with. Charts are schematic except the recorded VDJdb motif example; the logo shows observed-residue frequency differences against V/J/length-matched background.</desc><rect width="1200" height="1680" fill="{bg}"/><g font-family="Arial, Helvetica, sans-serif">']
     def text(x,y,s,size=20,color=None,anchor='start',weight='400'):
         out.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color or ink}" text-anchor="{anchor}" font-weight="{weight}">{escape(s)}</text>')
     def path(d,c=None,w=2,opacity=1):
@@ -40,8 +40,8 @@ for dark in (False, True):
     text(600,370,'Read  →  validate  →  filter  →  normalize',23,anchor='middle',weight='700')
     text(600,401,'Clonotype tables or cell-aware chain tables',18,soft,anchor='middle')
     path('M600 419 V438 M230 438 H990 M230 438 V457 M610 438 V457 M990 438 V457',line,2)
-    titles=['Usage & spectratypes','Diversity & sampling','Sequence motifs','Recombination models','Overlap & enrichment','Normalization & bias','Paired-cell analysis','Cohort representations','Downstream tools']
-    subs=[('V / D / J / C usage · VJ pairs','Junction lengths · isotype summaries'),('Clone sizes · richness · diversity','Rarefaction · coverage'),('k-mer cloud · corrected PWM','Hydropathy · physicochemistry · SHM'),('Pgen · sequence generation','Latent-history model fitting'),('Repertoire overlap · distances','TCRnet · biomarkers · dynamics'),('Depth normalization · filtering','Cross-batch V/J-usage correction'),('Chain QC · pairing · paired Pgen','Single-cell interoperability'),('Statistical features · sample PCA','Corpus signatures · vsig / rsig'),('VDJmatch · VDJdb queries','mirpy · receptor & repertoire embeddings')]
+    titles=['Usage & spectratypes','Diversity & sampling','Sequence motifs','Recombination models','Overlap & enrichment','Normalization & bias','Paired-cell analysis','Cohort representations','B-cell lineages']
+    subs=[('V / D / J / C usage · VJ pairs','Junction lengths · isotype summaries'),('Clone sizes · richness · diversity','Rarefaction · coverage'),('k-mer cloud · corrected PWM','Hydropathy · physicochemistry · SHM'),('Pgen · sequence generation','Latent-history model fitting'),('Repertoire overlap · distances','TCRnet · biomarkers · dynamics'),('Depth normalization · filtering','Cross-batch V/J-usage correction'),('Chain QC · pairing · paired Pgen','Single-cell interoperability'),('Statistical features · sample PCA','Corpus signatures · vsig / rsig'),('Clonal families · lineage trees','SHM targeting · selection as omega')]
     for k in range(9):
         x=45+(k%3)*380;y=480+(k//3)*300
         out.append(f'<g transform="translate({x},{y})">')
@@ -143,21 +143,57 @@ for dark in (False, True):
                 cx=202+(j%2)*65+math.sin(j*4)*17;cy=97-(j%2)*45+math.cos(j*3)*17
                 circle(round(cx,2),round(cy,2),3,teal if j%2 else soft,teal if j%2 else soft)
         else:
-            for j in range(4):
-                rect(15,60+j*12,48,4,soft)
-            path('M77 80 H100 V42 H124 M100 80 V119 H124',soft)
-            text(138,48,'VDJmatch',21,teal,weight='700')
-            text(138,125,'mirpy',21,teal,weight='700')
-            path('M253 42 H274 M268 37 L274 42 268 47',soft)
-            out.append(f'<ellipse cx="302" cy="30" rx="20" ry="7" fill="{bg}" stroke="{soft}" stroke-width="2"/>')
-            path('M282 30 V58 C282 68 322 68 322 58 V30 M282 45 C282 55 322 55 322 45',soft)
-            path('M219 119 H250 M244 114 L250 119 244 124',soft)
-            for j, h in enumerate([18,30,12,26,21]):
-                rect(271+j*11,136-h,6,h,teal if j%2 else soft)
+            # A lineage tree: amber germline root, hollow inferred ancestors, filled observed
+            # tips. Left of it, the clonal family it is built from -- amber ticks are mutations
+            # shared by descent, teal ones private to a member.
+            members=[(14,56),(14,38,72),(30,56,80),(8,14,48,68),(14,68,86)]
+            shared={q for q in {t for m in members for t in m} if sum(q in m for m in members)>=3}
+            rect(6,16,96,6,soft)
+            for i,ticks in enumerate(members):
+                y=32+i*15
+                rect(6,y,96,6,line)
+                for t in ticks:rect(6+t,y,4,6,amber if t in shared else teal)
+            text(54,136,'clonal family',12,soft,anchor='middle')
+            path('M114 70 H136 M130 64 L136 70 130 76',soft)
+            root=(158,62);inner=[(200,36),(200,88),(248,20),(248,52),(248,78),(248,104)]
+            tips=[(296,10),(296,30),(296,44),(296,62),(296,78),(296,96),(296,112)]
+            node={'r':root,**{f'i{j}':q for j,q in enumerate(inner)},
+                  **{f't{j}':q for j,q in enumerate(tips)}}
+            for a,b in [('r','i0'),('r','i1'),('i0','i2'),('i0','i3'),('i1','i4'),('i1','i5'),
+                        ('i2','t0'),('i2','t1'),('i3','t2'),('i3','t3'),('i4','t4'),
+                        ('i5','t5'),('i5','t6')]:
+                path(f'M{node[a][0]} {node[a][1]} L{node[b][0]} {node[b][1]}',line,2)
+            for q in inner:circle(q[0],q[1],5,soft)
+            for q in tips:circle(q[0],q[1],6,teal,teal)
+            circle(root[0],root[1],8,amber,amber)
+            text(158,136,'germline',12,soft,anchor='middle')
+            text(292,136,'observed',12,soft,anchor='middle')
         text(0,180,titles[k],23,weight='700')
         text(0,211,subs[k][0],16,soft);text(0,237,subs[k][1],16,soft)
         out.append('</g>')
-    path('M45 1360 H1155',line)
-    text(600,1400,'Python library  ·  C++ acceleration  ·  CLI  ·  multiprocessing  ·  Polars  ·  Parquet',18,soft,anchor='middle')
+    # Downstream and engine tools, centred below the grid rather than occupying a grid cell:
+    # they are what vdjtools talks to, not an analysis it performs. arda and seqtree are
+    # dependencies; the other three consume its output.
+    path('M45 1352 H1155',line)
+    text(600,1398,'Works with',23,anchor='middle',weight='700')
+    text(600,1428,'antigenomics / ISALGO tools  ·  arda and seqtree ship as dependencies',
+         16,soft,anchor='middle')
+    tools=[('arda','germline reference','annotation & markup'),
+           ('seqtree','sequence search','e-values & clustering'),
+           ('VDJmatch','VDJdb specificity','overlap & TCRnet'),
+           ('mirpy','receptor embeddings','repertoire ML'),
+           ('vdjaqp','antibody proteomics','candidate quantification')]
+    cw,gap=196,24
+    x0=(1200-(len(tools)*cw+(len(tools)-1)*gap))//2
+    for j,(name,l1,l2) in enumerate(tools):
+        x=x0+j*(cw+gap)
+        out.append(f'<rect x="{x}" y="1456" width="{cw}" height="104" rx="14" fill="none" '
+                   f'stroke="{line}" stroke-width="2"/>')
+        text(x+cw//2,1492,name,21,teal,anchor='middle',weight='700')
+        text(x+cw//2,1518,l1,14,soft,anchor='middle')
+        text(x+cw//2,1540,l2,14,soft,anchor='middle')
+        if j:path(f'M{x-gap+4} 1508 H{x-4}',line,2)
+    path('M45 1610 H1155',line)
+    text(600,1650,'Python library  ·  C++ acceleration  ·  CLI  ·  multiprocessing  ·  Polars  ·  Parquet',18,soft,anchor='middle')
     out.append('</g></svg>')
     (ROOT/f'assets/analysis-atlas-{theme}.svg').write_text('\n'.join(out)+'\n')
