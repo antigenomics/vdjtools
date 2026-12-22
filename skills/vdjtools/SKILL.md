@@ -21,6 +21,7 @@ Check the installed version and CLI help before using version-dependent options.
 | Pgen, generation, model fitting or selection mass | `vdjtools.model` | [Models](https://docs.isalgo.dev/vdjtools/model.html) |
 | Paired receptors, 10x, AIRR cells or interop | `vdjtools.sc` | [Single cells](https://docs.isalgo.dev/vdjtools/singlecell.html) |
 | Clonal families, lineage trees, SHM targeting or selection | `vdjtools.lineage` | [B-cell lineages](https://docs.isalgo.dev/vdjtools/lineage.html) |
+| Clonal relatedness of hypermutated sequences by likelihood ratio | `lr_families`, `clonal_log_lr` | [B-cell lineages](https://docs.isalgo.dev/vdjtools/lineage.html) |
 
 Use the [API reference](https://docs.isalgo.dev/vdjtools/api.html) for import paths
 and signatures, and [CLI reference](https://docs.isalgo.dev/vdjtools/cli.html) for flags.
@@ -132,6 +133,40 @@ actual positive-likelihood observation counts. Consult the model guide before fi
 calibration. `selection_mass` applies Q once and is not a binding probability.
 Empirical control frequencies already contain selection; do not multiply them
 again. Unsupported or modified models require explicit calibration choices.
+
+## Clonal inference by likelihood ratio
+
+A hypermutated junction must never reach `model.native.pgen_nt`: it asks the model for the probability
+of generating a sequence recombination never produced, and the answer comes back finite and wrong
+or exactly zero with no error. `model.pgen_weighted(model, weights, v, j)` is the entry point that
+is safe for one. `weights` is a junction-length-by-4 matrix of per-position emission weights in
+`ACGT` column order; `model.substitution_weights(junction_nt, distance, kappa)` builds one under
+Kimura two-parameter substitution. One-hot weights reproduce `native.pgen_nt` exactly.
+`model.pgen_weighted_batch` parallelizes across queries and is bitwise-identical to the loop.
+
+`lineage.lr_families(df, model)` assigns clone ids by the ratio of two marginal likelihoods over
+the ancestral junction, neither of which guesses what it was. The threshold is
+`lineage.markov_threshold(n, alpha)` and is **not fitted**: under the null the ratio has
+expectation 1, so admitting a pair above `log(N(N-1)/2) + log(1/alpha)` bounds the expected number
+of false links by `alpha`. `alpha` defaults to `lineage.DEFAULT_ALPHA` (1e-3). Contrast
+`clonal_families(threshold="auto")`, whose offset is calibrated on a benchmark and says so.
+
+Three quantities are measured, never defaulted. `lineage.sequence_distances(df)` gives each
+sequence its own mutation frequency; a sequence with nothing callable gets a null, and the family
+builder refuses it rather than standing a cohort constant in for it. `lineage.estimate_kappa`
+measures the transition/transversion **rate** ratio (the count ratio is half of it) with a prior
+centred on 1 rather than on infinity. `error_rate` is a floor on each distance, never evidence of
+a shared mutation. `screen` decides which pairs are scored, not which are linked:
+`lineage.screen_limits` derives each pair's admissible mismatch count from its own two distances.
+
+`lineage.templated_log_lr` adds the V/J region's shared mutations, and it is where the recall is
+-- the junction term alone is thin evidence. `lineage.clonal_log_lr` is both halves summed; they
+are independent given the ancestor, so a log ratio of independent parts is their sum. Say which
+you used, since the two are not on the same scale.
+
+A pair the model gives no null for is `nan`, counted in `n_pairs_undefined`, and never linked --
+real repertoires carry such junctions (an orphon V call) and simulations do not. `-inf` means
+something else and is a real answer: both sequences are generable but no shared ancestor is.
 
 ## Resource use and verification
 

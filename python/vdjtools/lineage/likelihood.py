@@ -34,7 +34,7 @@ import math
 import numpy as np
 import polars as pl
 
-from ..model.weighted import BASES, _PURINE, _k80_parts
+from ..model.weighted import BASES, _TRANSITION_OF, _k80_parts
 
 __all__ = [
     "SHARED_GRID",
@@ -119,7 +119,6 @@ def sequence_distances(df: pl.DataFrame) -> pl.DataFrame:
 #: transversions, which is the count ratio of an unbiased process, so the prior is centred on
 #: ``kappa = 1`` rather than on infinity. Without it a cohort showing one transition and no
 #: transversions has no ratio at all, and a flat pseudocount leaves one still swinging by 4
-#: between one such observation and two.
 #: between one such observation and two. Five is worth fifteen prior substitutions, which any
 #: cohort large enough to carry an answer swamps.
 KAPPA_PSEUDOCOUNT = 5.0
@@ -479,7 +478,7 @@ def _step(distance, kappa: float) -> np.ndarray:
     out[...] = transversion[..., None, None]
     for base in range(4):
         out[..., base, base] = same
-        out[..., base, _PURINE[base]] = transition
+        out[..., base, _TRANSITION_OF[base]] = transition
     return out
 
 
@@ -558,14 +557,20 @@ def templated_log_lr(
         if rate.shape != (n,) or not np.all(np.isfinite(rate) & (rate > 0)):
             raise ValueError("rates must be one finite positive multiplier per aligned position")
 
+    # No shared branch fits under the measured distances, so there is nothing to weigh: the
+    # alternative and the null coincide and the ratio is exactly 1. This is also the only input
+    # that can drive a K80 step to zero probability -- a sequence measured at distance 0 that
+    # nonetheless carries a mismatch -- so the guard below keeps its meaning. Returning here is
+    # what makes this agree with :func:`templated_log_lr_pairs`, which answers 0 for the same
+    # pair; refusing it made the documented per-pair entry point raise where the batch did not.
+    if ceiling <= 0.0:
+        return 0.0
+
     rows = np.arange(n)
     null = _step(distance_a * rate, kappa)[rows, g, a] * _step(distance_b * rate, kappa)[rows, g, b]
     if not np.all(null > 0.0):
         raise ValueError("a K80 step cannot have zero probability; check the distances")
     log_null = float(np.log(null).sum())
-
-    if ceiling <= 0.0:
-        return 0.0
     shared = (np.arange(grid) + 0.5) * (ceiling / grid)
     log_alt = np.empty(grid)
     for point, t0 in enumerate(shared):
@@ -671,7 +676,7 @@ def templated_log_lr_pairs(
     index = np.asarray(list(pairs), dtype=np.int64).reshape(-1, 2)
     out = np.zeros(len(index))
     fractions = (np.arange(grid) + 0.5) / grid
-    purine = np.array([_PURINE[b] for b in range(4)])
+    transition_of = np.array([_TRANSITION_OF[b] for b in range(4)])
 
     for start in range(0, len(index), chunk):
         left_rows = index[start:start + chunk, 0]
@@ -691,9 +696,14 @@ def templated_log_lr_pairs(
             return np.where(relation_same, same,
                             np.where(relation_transition, transition, transversion))
 
-        null_a = pick(sa == g, sa == purine[np.clip(g, 0, 3)], parts(da))
-        null_b = pick(sb == g, sb == purine[np.clip(g, 0, 3)], parts(db))
-        log_null = np.where(keep, np.log(null_a) + np.log(null_b), 0.0).sum(axis=1)
+        null_a = pick(sa == g, sa == transition_of[np.clip(g, 0, 3)], parts(da))
+        null_b = pick(sb == g, sb == transition_of[np.clip(g, 0, 3)], parts(db))
+        # A position not kept, or one whose branch has zero length, contributes nothing -- take
+        # the log of 1 there rather than of 0, which warns and then gets masked away anyway.
+        safe = keep & (null_a > 0.0) & (null_b > 0.0)
+        log_null = np.where(
+            safe, np.log(np.where(safe, null_a, 1.0)) + np.log(np.where(safe, null_b, 1.0)), 0.0
+        ).sum(axis=1)
 
         ceiling = np.minimum(measured[left_rows], measured[right_rows])
         log_alt = np.full((grid, len(left_rows)), -np.inf)
@@ -703,10 +713,12 @@ def templated_log_lr_pairs(
             rest_a, rest_b = parts(da - shared), parts(db - shared)
             joint = np.zeros_like(da)
             for base in range(4):
-                joint += (pick(g == base, purine[np.clip(g, 0, 3)] == base, root)
-                          * pick(sa == base, purine[np.clip(sa, 0, 3)] == base, rest_a)
-                          * pick(sb == base, purine[np.clip(sb, 0, 3)] == base, rest_b))
-            log_alt[point] = np.where(keep, np.log(np.maximum(joint, 1e-300)), 0.0).sum(axis=1)
+                joint += (pick(g == base, transition_of[np.clip(g, 0, 3)] == base, root)
+                          * pick(sa == base, transition_of[np.clip(sa, 0, 3)] == base, rest_a)
+                          * pick(sb == base, transition_of[np.clip(sb, 0, 3)] == base, rest_b))
+            log_alt[point] = np.where(
+                safe, np.log(np.maximum(joint, 1e-300)), 0.0
+            ).sum(axis=1)
         best = log_alt.max(axis=0)
         marginal = best + np.log(np.exp(log_alt - best).mean(axis=0))
         value = marginal - log_null

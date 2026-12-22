@@ -29,7 +29,10 @@ __all__ = ["pgen_weighted", "pgen_weighted_batch", "substitution_weights", "BASE
 #: Base order of a weight matrix's columns.
 BASES = "ACGT"
 
-_PURINE = {0: 2, 2: 0, 1: 3, 3: 1}  # A<->G, C<->T are the transitions
+#: Each base's transition partner: A<->G and C<->T. Named for the relation, not for purines
+#: -- it covers the pyrimidines too, and reading it as a purine map is how a transversion
+#: gets scored as a transition.
+_TRANSITION_OF = {0: 2, 2: 0, 1: 3, 3: 1}
 
 
 def _k80_parts(distance, kappa: float):
@@ -52,7 +55,9 @@ def substitution_weights(junction_nt: str, distance: float, kappa: float) -> np.
     Kimura two-parameter substitution over ``distance`` expected substitutions per site, with
     ``kappa`` the transition/transversion rate ratio (``kappa=1`` is Jukes-Cantor). It has no
     default, because hypermutation is transition-biased and 1.0 is a claim that it is not:
-    :func:`vdjtools.lineage.estimate_kappa` measures it. The returned array is ``(len(junction_nt), 4)``, row ``q`` giving the probability of observing
+    :func:`vdjtools.lineage.estimate_kappa` measures it.
+
+    The returned array is ``(len(junction_nt), 4)``, row ``q`` giving the probability of observing
     ``junction_nt[q]`` from each ancestral base in :data:`BASES` order. Read a row as a likelihood
     over ancestors, not as a distribution over them -- K80 with uniform base frequencies happens
     to be doubly stochastic, so the row sums to 1, but nothing downstream relies on that.
@@ -71,7 +76,7 @@ def substitution_weights(junction_nt: str, distance: float, kappa: float) -> np.
             out[q, :] = 1.0  # unread position: every ancestor equally consistent
             continue
         out[q, obs] = same
-        out[q, _PURINE[obs]] = transition
+        out[q, _TRANSITION_OF[obs]] = transition
     return out
 
 

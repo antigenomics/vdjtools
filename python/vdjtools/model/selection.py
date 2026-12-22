@@ -296,6 +296,11 @@ def fit_selection_profile(model, observations, *, kind='vj-length', length_model
         raise ValueError('profile kind must be length or vj-length')
     if length_model not in {'binned', 'gaussian'}:
         raise ValueError('length_model must be binned or gaussian')
+    if length_model == 'gaussian' and smoothing != 1.:
+        # A knob that is accepted and does nothing is this org's recorded release defect, so the
+        # gaussian curve refuses one rather than reporting a fit that ignored it: it is smooth by
+        # construction and has no second differences to penalize.
+        raise ValueError('smoothing has no meaning for a gaussian length model; leave it unset')
     if not np.isfinite(smoothing) or smoothing < 0 or not np.isfinite(shrinkage) or shrinkage <= 0:
         raise ValueError('finite nonnegative smoothing and positive shrinkage required')
     if not {'junction_aa_length', 'events'} <= set(observations.columns) or not observations.height:

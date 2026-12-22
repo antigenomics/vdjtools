@@ -81,3 +81,20 @@ def test_a_gaussian_length_fit_is_two_numbers_whatever_the_support_is():
     assert profile["length_mean"] is not None and profile["length_scale"] > 0
     # Two parameters carry every length; the binned alternative carries one per observed length.
     assert len(_binned(n=40)["log_length"]) == 40
+
+
+def test_a_gaussian_fit_refuses_a_smoothing_it_would_ignore():
+    """`smoothing` penalizes second differences of a binned curve. A gaussian one has none, so
+    accepting the argument and fitting without it reports a number the caller did not ask for --
+    the same shape as the parameter mirpy 3.20.1 shipped accepted and ignored."""
+    import polars as pl
+    import pytest
+
+    from vdjtools.model import load_bundled
+    from vdjtools.model.selection import fit_selection_profile
+
+    model = load_bundled("TRB")
+    observations = pl.DataFrame({"junction_aa_length": [12, 13, 14], "events": [10, 20, 10]})
+    with pytest.raises(ValueError, match="no meaning for a gaussian"):
+        fit_selection_profile(model, observations, kind="length",
+                              length_model="gaussian", smoothing=5.0)

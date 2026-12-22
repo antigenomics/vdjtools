@@ -13,7 +13,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from vdjtools.lineage import junction_log_lr, lr_pairs, markov_threshold, sequence_distances
+from vdjtools.lineage import (junction_log_lr, lr_pairs, markov_threshold,
+                             sequence_distances, templated_log_lr,
+                             templated_log_lr_pairs)
 from vdjtools.model import load_bundled, pgen_weighted, substitution_weights
 from vdjtools.model.generate import generate
 
@@ -113,6 +115,50 @@ def test_the_batch_is_the_per_pair_loop():
     ]
     assert batched == pytest.approx(loop, rel=1e-12)
     assert batched[3] < min(batched[:3])  # the unrelated member scores lowest
+
+
+def test_the_templated_batch_is_the_per_pair_loop():
+    """The junction term had this guard and the templated one did not, so two independent
+    implementations of the same integral went unchecked against each other. They are written
+    differently on purpose -- the scalar builds (n, 4, 4) step matrices, the batch picks the
+    three K80 parts by relation -- which is exactly why only a test says they agree."""
+    rng = np.random.default_rng(11)
+    bases = list("ACGT")
+    width = 120
+    germline = "".join(rng.choice(bases, width))
+
+    def mutate(k):
+        out = list(germline)
+        for position in rng.choice(width, k, replace=False):
+            out[position] = rng.choice(bases)
+        return "".join(out)
+
+    sequences = [mutate(k) for k in (5, 8, 12, 3)]
+    distances = [sum(x != y for x, y in zip(germline, s)) / width for s in sequences]
+    pairs = [(0, 1), (0, 2), (1, 3), (2, 3)]
+    batched = templated_log_lr_pairs(
+        [germline] * len(sequences), sequences, distances, pairs, kappa=1.9)
+    loop = [
+        templated_log_lr(germline, sequences[a], sequences[b], distance_a=distances[a],
+                         distance_b=distances[b], kappa=1.9)
+        for a, b in pairs
+    ]
+    assert batched == pytest.approx(loop, abs=1e-12)
+
+
+def test_a_mismatch_no_measured_distance_explains_is_no_evidence_in_either_form(recwarn):
+    """A sequence measured at distance 0 that still carries a mismatch -- the mutation sits
+    outside the window the distance was measured over, or a base was misread -- leaves the shared
+    branch nowhere to live. Both forms answer 0, and neither raises or warns. The scalar used to
+    raise here while the batch returned 0, so the documented per-pair entry point failed on input
+    the family builder handled."""
+    germline = "ACGT" * 20
+    a = germline[:79] + "G" + germline[80:]
+    b = a
+    assert templated_log_lr(germline, a, b, distance_a=0.0, distance_b=0.0, kappa=1.9) == 0.0
+    batched = templated_log_lr_pairs([germline] * 2, [a, b], [0.0, 0.0], [(0, 1)], kappa=1.9)
+    assert batched.tolist() == [0.0]
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
 
 
 def test_unequal_junction_lengths_are_refused_rather_than_padded():
