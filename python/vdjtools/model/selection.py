@@ -276,9 +276,10 @@ def fit_selection_profile(model, observations, *, kind='vj-length', length_model
     fitted support -- which on IGH means refusing the long junctions the locus really produces.
     ``'gaussian'`` is two parameters, a mean and a scale, over the length deviation; it is
     defined at every length, so a junction longer than anything in the fit is scored rather
-    than refused. ``smoothing`` is then unused, since the curve is smooth by construction, and
-    ``shrinkage`` penalizes only the gene weights -- shrinking a fitted mean length toward zero
-    would be a prior nobody asked for.
+    than refused. ``smoothing`` is then **refused** rather than ignored, since the curve is smooth
+    by construction and has no second differences to penalize, and ``shrinkage`` penalizes only
+    the gene weights -- shrinking a fitted mean length toward zero would be a prior nobody asked
+    for.
 
     ``smoothing`` penalizes second differences of log length weights;
     positive ``shrinkage`` penalizes squared log weights and fixes their gauges.
