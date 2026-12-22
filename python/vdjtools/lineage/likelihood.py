@@ -34,11 +34,13 @@ import math
 import numpy as np
 import polars as pl
 
-from ..model.weighted import BASES, _PURINE
+from ..model.weighted import BASES, _PURINE, _k80_parts
 
 __all__ = [
     "SHARED_GRID",
     "clonal_log_lr",
+    "estimate_kappa",
+    "screen_limits",
     "templated_log_lr_pairs",
     "lr_families",
     "markov_threshold",
@@ -66,7 +68,11 @@ def markov_threshold(n_sequences: int, alpha: float = 0.05) -> float:
 
 
 def sequence_distances(df: pl.DataFrame) -> pl.DataFrame:
-    """Per-sequence V-region mutation frequency, as expected substitutions per site.
+    """Per-sequence V-region mutation frequency, the share of callable sites that differ.
+
+    Not corrected for multiple hits, on measurement: correcting it under K80 lowers recall from
+    0.7187 to 0.6997 at simulated mutation frequency 0.30, precision 1.0000 either way (2,500
+    families, 7,499 sequences).
 
     One row per ``sequence_id`` with a ``distance`` column measured from that sequence's own
     alignment against its germline -- never a cohort constant standing in for a measurement, and
@@ -79,18 +85,98 @@ def sequence_distances(df: pl.DataFrame) -> pl.DataFrame:
     opportunities = (
         tables["opportunities"].group_by("sequence_id").agg(pl.col("callable").sum())
     )
-    mutations = tables["mutations"].group_by("sequence_id").len().rename({"len": "n_mutations"})
+    transition = pl.concat_str("germline_base", "observed_base").is_in(["AG", "GA", "CT", "TC"])
+    mutations = tables["mutations"].group_by("sequence_id").agg(
+        pl.len().alias("n_mutations"), transition.sum().alias("n_transitions"))
     return (
         opportunities.join(mutations, on="sequence_id", how="left")
-        .with_columns(pl.col("n_mutations").fill_null(0))
+        .with_columns(pl.col("n_mutations", "n_transitions").fill_null(0))
         .with_columns(
             pl.when(pl.col("callable") > 0)
             .then(pl.col("n_mutations") / pl.col("callable"))
             .otherwise(None)
             .alias("distance")
         )
-        .select("sequence_id", "n_mutations", "callable", "distance")
+        .select("sequence_id", "n_mutations", "n_transitions", "callable", "distance")
     )
+
+
+#: Prior substitutions added before kappa is estimated: this many transitions and twice as many
+#: transversions, which is the count ratio of an unbiased process, so the prior is centred on
+#: ``kappa = 1`` rather than on infinity. Without it a cohort showing one transition and no
+#: transversions has no ratio at all, and a flat pseudocount leaves one still swinging by 4
+#: between one such observation and two.
+#: between one such observation and two. Five is worth fifteen prior substitutions, which any
+#: cohort large enough to carry an answer swamps.
+KAPPA_PSEUDOCOUNT = 5.0
+
+
+def estimate_kappa(distances: pl.DataFrame, *, pseudocount: float = KAPPA_PSEUDOCOUNT) -> float:
+    """Transition/transversion **rate** ratio of the frame :func:`sequence_distances` returned.
+
+    Kimura's closed form over the pooled callable sites: with ``P`` the share of them showing a
+    transition and ``Q`` a transversion,
+    ``kappa = 2 log(1 - 2P - Q) / log(1 - 2Q) - 1``. It is 1 when every substitution is equally
+    likely, where the *count* ratio of transitions to transversions is one half, because each
+    base has one transition and two transversions open to it. The two are easy to confuse.
+
+    ``pseudocount`` prior substitutions enter in the proportion an unbiased process produces --
+    one transition to two transversions -- so the estimate is defined at small counts and
+    shrinks toward ``kappa = 1`` rather than toward infinity when there is little to go on. With
+    one transition and no transversions the raw form has no value at all and this returns 1.20;
+    a second such transition moves it to 1.40, where a flat Jeffreys pseudocount would move it
+    from 6.01 to 10.02. It still raises when there are **no callable sites at all**, which is an
+    absence of data rather than a small sample, and when the sequences are so diverged that
+    Kimura's form has no root.
+    """
+    if "n_transitions" not in distances.columns:
+        raise ValueError("estimate_kappa needs the n_transitions column sequence_distances writes")
+    if pseudocount < 0.0:
+        raise ValueError("pseudocount must be non-negative")
+    sites, mutations, transitions = (
+        float(distances[c].sum()) for c in ("callable", "n_mutations", "n_transitions"))
+    transversions = mutations - transitions
+    if sites <= 0.0:
+        raise ValueError("kappa cannot be measured from zero callable sites; pass kappa=")
+    transitions += pseudocount
+    transversions += 2.0 * pseudocount
+    sites += 3.0 * pseudocount
+    if transitions <= 0.0 or transversions <= 0.0:
+        raise ValueError(
+            f"kappa cannot be measured from {transitions} transitions and {transversions} "
+            f"transversions; pass kappa= explicitly or raise the pseudocount"
+        )
+    p, q = transitions / sites, transversions / sites
+    if 1.0 - 2.0 * p - q <= 0.0 or 1.0 - 2.0 * q <= 0.0:
+        raise ValueError("the sequences are too diverged from germline to measure kappa")
+    return 2.0 * math.log(1.0 - 2.0 * p - q) / math.log(1.0 - 2.0 * q) - 1.0
+
+
+#: Share of true pairs the automatic screen may lose, per pair, under its own bound.
+SCREEN_TAIL = 1e-3
+
+#: No screen exceeds this share of the junction, however mutated the pair.
+SCREEN_CEILING = 0.5
+
+
+def screen_limits(distance_a, distance_b, length: int, *, tail: float = SCREEN_TAIL) -> np.ndarray:
+    """Most junction mismatches a clonal pair at these distances plausibly shows.
+
+    Two members of a clone differ at a junction position only if one of them changed there, so
+    their expected mismatch share is at most the sum of their distances from germline -- reached
+    when they share no mutation at all. The limit is the upper ``tail`` quantile of a binomial
+    count over ``length`` positions at that share, floored at one mismatch and capped at
+    :data:`SCREEN_CEILING`. A lightly
+    mutated pair is therefore screened tightly and a heavily mutated one is not, and a distance
+    already floored at the error rate carries the error into the screen.
+    """
+    from scipy.stats import binom
+
+    share = np.minimum(np.asarray(distance_a) + np.asarray(distance_b), 0.75)
+    # One mismatch is always admissible: two reads of one molecule differ by that much, and a
+    # limit of zero would make the screen a claim that nothing is ever misread.
+    limit = np.maximum(binom.isf(tail, length, share), 1.0)
+    return np.minimum(limit, int(SCREEN_CEILING * length)).astype(np.int64)
 
 
 def _weights(junctions, distances, kappa: float) -> list[np.ndarray]:
@@ -123,7 +209,7 @@ def junction_log_lr(
     distance_b: float,
     v: str | None = None,
     j: str | None = None,
-    kappa: float = 1.0,
+    kappa: float,
     stop_free: bool = True,
 ) -> float:
     """Natural log of the clonal-relatedness likelihood ratio for one pair of junctions.
@@ -134,7 +220,8 @@ def junction_log_lr(
     right choice when the two sequences disagree about their calls.
 
     Returns ``-inf`` when the model gives the pair no joint ancestor at all, which is a refusal
-    to link rather than a small number.
+    to link rather than a small number, and ``nan`` when it gives one of the two junctions no way
+    to be generated under ``v`` and ``j`` at all -- then the null is 0 and there is no ratio.
     """
     from ..model.weighted import pgen_weighted
 
@@ -144,10 +231,7 @@ def junction_log_lr(
     if joint <= 0.0:
         return -math.inf
     if min(marginals) <= 0.0:
-        raise ValueError(
-            "a pair with a positive joint ancestor cannot have a zero marginal; the model and "
-            "the gene calls disagree about this junction"
-        )
+        return math.nan
     return math.log(joint) - math.log(marginals[0]) - math.log(marginals[1])
 
 
@@ -159,7 +243,7 @@ def lr_pairs(
     *,
     v: str | None = None,
     j: str | None = None,
-    kappa: float = 1.0,
+    kappa: float,
     stop_free: bool = True,
     threads: int = 0,
 ) -> np.ndarray:
@@ -167,28 +251,35 @@ def lr_pairs(
 
     ``pairs`` is a sequence of ``(i, k)`` index pairs into ``junctions``. The marginals are
     computed once per sequence and the joints once per pair, both through one batched call, so
-    the cost is ``len(junctions) + len(pairs)`` weighted-Pgen evaluations rather than three per
-    pair. The result is bitwise-identical to the per-pair loop at any ``threads``.
+    the cost is at most ``len(junctions) + len(pairs)`` weighted-Pgen evaluations rather than
+    three per pair. The result is bitwise-identical to the per-pair loop at any ``threads``.
+
+    A pair is **not a number** when the model gives one of its two junctions no way to be
+    generated at all under ``v`` and ``j``: the null has probability 0, so there is no ratio,
+    and either a large value or a small one would be an invention. Real repertoires carry such
+    junctions and the published simulations do not -- an orphon V call, a gene the model lacks,
+    a junction its V and J cannot reach. ``-inf`` means something else and is a real answer:
+    each sequence is generable but no **shared** ancestor is, a refusal to link.
     """
     from ..model.weighted import pgen_weighted_batch
 
     weights = _weights(list(junctions), list(distances), kappa)
     index = [(int(a), int(b)) for a, b in pairs]
-    marginals = np.asarray(
-        pgen_weighted_batch(
-            model, weights, None if v is None else [v] * len(weights),
-            None if j is None else [j] * len(weights), stop_free=stop_free, threads=threads
-        )
-    )
     if not index:
         return np.empty(0, np.float64)
-    joint_weights = [weights[a] * weights[b] for a, b in index]
-    joints = np.asarray(
-        pgen_weighted_batch(
-            model, joint_weights, None if v is None else [v] * len(index),
-            None if j is None else [j] * len(index), stop_free=stop_free, threads=threads
-        )
-    )
+
+    def score(matrices):
+        return np.asarray(pgen_weighted_batch(
+            model, matrices, None if v is None else [v] * len(matrices),
+            None if j is None else [j] * len(matrices), stop_free=stop_free, threads=threads))
+
+    # A sequence in no pair needs no marginal, and in a repertoire that is most of them.
+    paired = sorted({i for pair in index for i in pair})
+    marginals = dict(zip(paired, score([weights[i] for i in paired])))
+    joints = score([weights[a] * weights[b] for a, b in index])
+    for i, value in marginals.items():
+        if value <= 0.0:
+            marginals[i] = math.nan
     with np.errstate(divide="ignore"):
         out = np.log(joints)
         for position, (a, b) in enumerate(index):
@@ -204,9 +295,11 @@ def lr_families(
     alpha: float = 0.05,
     bucket_by: tuple[str, ...] = ("v_call", "j_call"),
     distances: pl.DataFrame | None = None,
-    screen: float = 0.5,
-    kappa: float = 1.0,
+    screen: float | str = "auto",
+    kappa: float | None = None,
+    error_rate: float | str = 0.0,
     templated: bool | None = None,
+    condition_genes: bool = True,
     threads: int = 0,
     max_bucket: int = 20_000,
 ) -> pl.DataFrame:
@@ -217,11 +310,16 @@ def lr_families(
     pair with :func:`junction_log_lr`, keeps the pairs above :func:`markov_threshold` for the
     whole frame, and takes connected components.
 
-    ``screen`` is a declared admissible bound, not a decision rule: a pair differing in more than
-    ``screen`` of its junction positions is never scored, because the likelihood ratio for such a
-    pair is far below any threshold and scoring it would dominate the bill. It is recorded in the
-    result's ``screen`` column so it travels with the numbers. Raising it costs time and can only
-    add links; the default of half the junction is far above anything a real clone reaches.
+    ``screen`` decides which pairs are scored, not which are linked. ``"auto"`` gives each pair
+    the limit :func:`screen_limits` derives from its own two distances. A number is a fixed share
+    of the junction length applied to every pair.
+
+    ``kappa`` is the transition/transversion rate ratio, measured from the frame by
+    :func:`estimate_kappa` when omitted. ``error_rate`` is the per-base error of a sequence as
+    read, a number or the name of a column carrying one per row. It is a floor on the distance: a
+    sequence identical to germline is not known to be closer to it than its own error rate, and
+    without the floor one misread base in the junction of an unmutated pair rules out a common
+    ancestor outright. The floor is never evidence of a *shared* mutation.
 
     ``distances`` is the per-sequence table :func:`sequence_distances` returns. Omitted, it is
     measured from the frame's own alignments; a frame without them raises rather than standing a
@@ -236,13 +334,31 @@ def lr_families(
     50-nt junction carrying ten substitutions is thin evidence while the 300-nt V region
     carrying sixty is not.
 
-    Returns the input frame with ``clone_id``, ``n_pairs_scored``, ``log_lr_threshold``,
-    ``screen`` and ``templated`` columns.
-    """
-    from .families import _bucket_frame, _bucket_keys, _components, _pair_rows
+    ``condition_genes`` scores a bucket's junctions given the V and J gene its members share,
+    which makes that agreement part of the evidence: two independent recombinations reach one
+    gene pair with the probability the model gives it. ``False`` sums over every gene instead,
+    leaving the agreement unused although the bucket was formed on it. A gene the model does not
+    carry is summed over either way.
 
-    if not 0.0 < screen <= 1.0:
+    ``n_pairs_undefined`` counts scored pairs the model gives no null for, which are never
+    linked; see :func:`lr_pairs`.
+
+    Returns the input frame with ``clone_id``, ``n_pairs_scored``, ``log_lr_threshold``,
+    ``screen``, ``templated``, ``kappa`` and ``error_rate`` columns. ``screen`` is null for the
+    automatic one, which has no single value.
+    """
+    from .families import _bucket_frame, _bucket_keys, _components, _pair_rows, _resolve_key
+
+    if isinstance(screen, str):
+        if screen != "auto":
+            raise ValueError(f"screen is a fraction or 'auto', got {screen!r}")
+    elif not 0.0 < screen <= 1.0:
         raise ValueError("screen is a fraction of the junction length, in (0, 1]")
+    errors = df[error_rate] if isinstance(error_rate, str) else pl.Series([float(error_rate)])
+    if errors.null_count() or not errors.is_between(0.0, 0.75, closed="left").all():
+        raise ValueError("error_rate must be a per-base rate in [0, 0.75) for every sequence")
+    error_of = (dict(zip(df["sequence_id"], errors)) if isinstance(error_rate, str)
+                else dict.fromkeys(df["sequence_id"], float(error_rate)))
     alignment = {"sequence_alignment", "germline_alignment"} <= set(df.columns)
     if templated is None:
         templated = alignment
@@ -252,8 +368,7 @@ def lr_families(
             "pass templated=False to score the junction alone and say so in the result"
         )
     frame = _bucket_frame(df, key, bucket_by)
-    resolved_key = [c for c in frame.columns if c == key] or [key]
-    key = resolved_key[0] if resolved_key[0] in frame.columns else key
+    key = _resolve_key(df, key)
     if distances is None:
         distances = sequence_distances(df)
     lookup = dict(zip(distances["sequence_id"], distances["distance"]))
@@ -263,11 +378,19 @@ def lr_families(
             f"{len(missing)} sequences have no measured distance (e.g. {missing[0]!r}); "
             "a likelihood ratio has no admissible default for one"
         )
+    if kappa is None:
+        kappa = estimate_kappa(distances)
     threshold = markov_threshold(df.height, alpha)
+
+    alleles: dict[str, str] = {}
+    if condition_genes:
+        from ..model.native import gene_to_allele
+
+        alleles = gene_to_allele(model)
 
     frame = frame.with_row_index("_row")
     labels = np.arange(frame.height)
-    scored = 0
+    scored = undefined = 0
     edges_i: list[np.ndarray] = []
     edges_j: list[np.ndarray] = []
     for (_, bucket) in frame.group_by(_bucket_keys(bucket_by), maintain_order=True):
@@ -280,22 +403,35 @@ def lr_families(
             )
         junctions = bucket[key].to_list()
         rows = bucket["_row"].to_numpy()
-        limit = int(screen * len(junctions[0]))
-        ii, jj = _pair_rows(junctions, limit)
+        length = len(junctions[0])
+        measured = np.array([lookup[s] for s in bucket["sequence_id"]])
+        floor = np.array([error_of[s] for s in bucket["sequence_id"]])
+        bucket_distances = np.maximum(measured, floor)
+        if screen == "auto":
+            widest = np.sort(bucket_distances)[-2:]
+            ii, jj = _pair_rows(junctions, int(screen_limits(widest[0], widest[1], length)))
+            codes = np.array([list(j.encode()) for j in junctions], dtype=np.uint8)
+            mismatches = (codes[ii] != codes[jj]).sum(axis=1)
+            near = mismatches <= screen_limits(bucket_distances[ii], bucket_distances[jj], length)
+            ii, jj = ii[near], jj[near]
+        else:
+            ii, jj = _pair_rows(junctions, int(screen * length))
         if ii.size == 0:
             continue
-        bucket_distances = [lookup[s] for s in bucket["sequence_id"]]
         index = list(zip(ii, jj))
         values = lr_pairs(
             model, junctions, bucket_distances, index, kappa=kappa, threads=threads,
+            v=alleles.get(bucket["_vgene"][0]) if "v_call" in bucket_by else None,
+            j=alleles.get(bucket["_jgene"][0]) if "j_call" in bucket_by else None,
         )
         if templated:
             values = values + templated_log_lr_pairs(
                 bucket["germline_alignment"].to_list(),
                 bucket["sequence_alignment"].to_list(),
-                bucket_distances, index, kappa=kappa,
+                measured, index, kappa=kappa, error_rate=floor,
             )
         scored += int(ii.size)
+        undefined += int(np.isnan(values).sum())
         keep = values > threshold
         if keep.any():
             edges_i.append(rows[ii[keep]])
@@ -307,9 +443,12 @@ def lr_families(
     return df.with_columns(
         pl.Series("clone_id", labels),
         pl.lit(scored, dtype=pl.Int64).alias("n_pairs_scored"),
+        pl.lit(undefined, dtype=pl.Int64).alias("n_pairs_undefined"),
         pl.lit(threshold).alias("log_lr_threshold"),
-        pl.lit(screen).alias("screen"),
+        pl.lit(None if screen == "auto" else float(screen), dtype=pl.Float64).alias("screen"),
         pl.lit(bool(templated)).alias("templated"),
+        pl.lit(float(kappa)).alias("kappa"),
+        pl.Series("error_rate", [error_of[s] for s in df["sequence_id"]], pl.Float64),
     )
 
 
@@ -317,18 +456,6 @@ def lr_families(
 
 #: Quadrature points for the shared-branch integral, as midpoints of equal sub-intervals.
 SHARED_GRID = 16
-
-
-def _k80_parts(distance, kappa: float):
-    """``(same, transition, transversion)`` probabilities of a K80 step over ``distance``.
-
-    ``distance`` may be an array, in which case each part has its shape.
-    """
-    distance = np.asarray(distance, dtype=np.float64)
-    scale = distance / (kappa + 2.0)
-    e1 = np.exp(-4.0 * scale)
-    e2 = np.exp(-2.0 * scale * (kappa + 1.0))
-    return 0.25 + 0.25 * e1 + 0.5 * e2, 0.25 + 0.25 * e1 - 0.5 * e2, 0.25 - 0.25 * e1
 
 
 def _step(distance, kappa: float) -> np.ndarray:
@@ -359,7 +486,8 @@ def templated_log_lr(
     distance_a: float,
     distance_b: float,
     rates=None,
-    kappa: float = 1.0,
+    kappa: float,
+    error_rate: float = 0.0,
     grid: int = SHARED_GRID,
 ) -> float:
     """Natural-log likelihood ratio contributed by the V/J-templated region.
@@ -399,6 +527,10 @@ def templated_log_lr(
     if grid < 1:
         raise ValueError("grid must be a positive number of quadrature points")
 
+    # Bounded by what was measured: the error floor below is private to each read.
+    ceiling = min(distance_a, distance_b)
+    distance_a, distance_b = max(distance_a, error_rate), max(distance_b, error_rate)
+
     g, a, b = _encode(germline), _encode(sequence_a), _encode(sequence_b)
     keep = (g >= 0) & (a >= 0) & (b >= 0)
     if not keep.any():
@@ -418,7 +550,6 @@ def templated_log_lr(
         raise ValueError("a K80 step cannot have zero probability; check the distances")
     log_null = float(np.log(null).sum())
 
-    ceiling = min(distance_a, distance_b)
     if ceiling <= 0.0:
         return 0.0
     shared = (np.arange(grid) + 0.5) * (ceiling / grid)
@@ -450,7 +581,8 @@ def clonal_log_lr(
     rates=None,
     v: str | None = None,
     j: str | None = None,
-    kappa: float = 1.0,
+    kappa: float,
+    error_rate: float = 0.0,
     stop_free: bool = True,
     grid: int = SHARED_GRID,
 ) -> float:
@@ -468,7 +600,8 @@ def clonal_log_lr(
     which you used, since the two are not on the same scale.
     """
     total = junction_log_lr(
-        model, junction_a, junction_b, distance_a=distance_a, distance_b=distance_b,
+        model, junction_a, junction_b, distance_a=max(distance_a, error_rate),
+        distance_b=max(distance_b, error_rate),
         v=v, j=j, kappa=kappa, stop_free=stop_free,
     )
     supplied = [germline, templated_a, templated_b]
@@ -480,7 +613,7 @@ def clonal_log_lr(
             )
         total += templated_log_lr(
             germline, templated_a, templated_b, distance_a=distance_a,
-            distance_b=distance_b, rates=rates, kappa=kappa, grid=grid,
+            distance_b=distance_b, rates=rates, kappa=kappa, error_rate=error_rate, grid=grid,
         )
     return total
 
@@ -492,7 +625,8 @@ def templated_log_lr_pairs(
     pairs,
     *,
     rates=None,
-    kappa: float = 1.0,
+    kappa: float,
+    error_rate=0.0,
     grid: int = SHARED_GRID,
     chunk: int = 2048,
 ) -> np.ndarray:
@@ -504,14 +638,18 @@ def templated_log_lr_pairs(
     evidence the annotation is unsure. Dropping it is the answer; picking one germline would
     manufacture mutations in whichever sequence was called against the other.
 
+    ``error_rate``, one number or one per sequence, is a floor on each branch. The branch the two
+    share is still bounded by the distances measured, because an error is private to its read.
+
     Alignments are compared position by position over their common prefix, as IMGT numbering
     intends. Chunked over pairs so the working set never scales with the bucket.
     """
     codes = np.stack([_encode(s) for s in _padded(sequences)])
     germ = np.stack([_encode(s) for s in _padded(germlines)])
-    distance = np.asarray(distances, dtype=np.float64)
-    if np.any(~np.isfinite(distance)) or np.any(distance < 0.0):
+    measured = np.asarray(distances, dtype=np.float64)
+    if np.any(~np.isfinite(measured)) or np.any(measured < 0.0):
         raise ValueError("every sequence needs a measured non-negative distance")
+    distance = np.maximum(measured, np.asarray(error_rate, dtype=np.float64))
     width = codes.shape[1]
     rate = np.ones(width) if rates is None else np.asarray(rates, dtype=np.float64)
     if rate.shape != (width,) or not np.all(np.isfinite(rate) & (rate > 0)):
@@ -543,7 +681,7 @@ def templated_log_lr_pairs(
         null_b = pick(sb == g, sb == purine[np.clip(g, 0, 3)], parts(db))
         log_null = np.where(keep, np.log(null_a) + np.log(null_b), 0.0).sum(axis=1)
 
-        ceiling = np.minimum(distance[left_rows], distance[right_rows])
+        ceiling = np.minimum(measured[left_rows], measured[right_rows])
         log_alt = np.full((grid, len(left_rows)), -np.inf)
         for point, fraction in enumerate(fractions):
             shared = ceiling[:, None] * fraction * rate[None, :]

@@ -122,7 +122,7 @@ def test_a_zero_distance_substitution_model_is_the_exact_junction():
     model = load_bundled("IGH")
     _, _, _, _, rows = _sample("IGH", n=4)
     for junction, v_call, j_call in rows:
-        assert pgen_weighted(model, substitution_weights(junction, 0.0), v_call, j_call) == \
+        assert pgen_weighted(model, substitution_weights(junction, 0.0, 1.0), v_call, j_call) == \
             pgen_weighted(model, _one_hot(junction), v_call, j_call)
 
 
@@ -139,7 +139,7 @@ def test_the_true_ancestor_is_inside_the_smeared_sum_and_outside_the_exact_one()
         for position in rng.choice(len(ancestor), size=4, replace=False):
             observed[position] = rng.choice([b for b in BASES if b != observed[position]])
         observed = "".join(observed)
-        weights = substitution_weights(observed, 0.06)
+        weights = substitution_weights(observed, 0.06, 1.0)
         smeared = pgen_weighted(model, weights, v_call, j_call, stop_free=False)
         ancestor_weight = float(
             np.prod([weights[q, BASES.index(b)] for q, b in enumerate(ancestor)])
@@ -151,7 +151,7 @@ def test_the_true_ancestor_is_inside_the_smeared_sum_and_outside_the_exact_one()
 def test_the_batch_is_the_serial_loop_at_every_thread_count():
     model = load_bundled("TRB")
     _, _, _, _, rows = _sample("TRB", n=12)
-    mats = [substitution_weights(junction, 0.03) for junction, _, _ in rows]
+    mats = [substitution_weights(junction, 0.03, 1.0) for junction, _, _ in rows]
     v_calls = [v for _, v, _ in rows]
     j_calls = [j for _, _, j in rows]
     serial = [pgen_weighted(model, w, v, j) for w, v, j in zip(mats, v_calls, j_calls)]

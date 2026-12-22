@@ -32,14 +32,27 @@ BASES = "ACGT"
 _PURINE = {0: 2, 2: 0, 1: 3, 3: 1}  # A<->G, C<->T are the transitions
 
 
-def substitution_weights(
-    junction_nt: str, distance: float, kappa: float = 1.0
-) -> np.ndarray:
+def _k80_parts(distance, kappa: float):
+    """``(same, transition, transversion)`` probabilities of a K80 step over ``distance``.
+
+    ``distance`` is in expected substitutions per site and may be an array, in which case each
+    part has its shape.
+    """
+    if kappa <= 0.0:
+        raise ValueError("kappa must be positive")
+    scale = np.asarray(distance, dtype=np.float64) / (kappa + 2.0)
+    e1 = np.exp(-4.0 * scale)
+    e2 = np.exp(-2.0 * scale * (kappa + 1.0))
+    return 0.25 + 0.25 * e1 + 0.5 * e2, 0.25 + 0.25 * e1 - 0.5 * e2, 0.25 - 0.25 * e1
+
+
+def substitution_weights(junction_nt: str, distance: float, kappa: float) -> np.ndarray:
     """Emission weights ``P(observed | ancestral)`` for one observed junction.
 
     Kimura two-parameter substitution over ``distance`` expected substitutions per site, with
-    ``kappa`` the transition/transversion rate ratio (``kappa=1`` is Jukes-Cantor). The returned
-    array is ``(len(junction_nt), 4)``, row ``q`` giving the probability of observing
+    ``kappa`` the transition/transversion rate ratio (``kappa=1`` is Jukes-Cantor). It has no
+    default, because hypermutation is transition-biased and 1.0 is a claim that it is not:
+    :func:`vdjtools.lineage.estimate_kappa` measures it. The returned array is ``(len(junction_nt), 4)``, row ``q`` giving the probability of observing
     ``junction_nt[q]`` from each ancestral base in :data:`BASES` order. Read a row as a likelihood
     over ancestors, not as a distribution over them -- K80 with uniform base frequencies happens
     to be doubly stochastic, so the row sums to 1, but nothing downstream relies on that.
@@ -49,15 +62,7 @@ def substitution_weights(
     """
     if distance < 0.0:
         raise ValueError("distance must be non-negative")
-    if kappa <= 0.0:
-        raise ValueError("kappa must be positive")
-    # K80 transition probabilities over time t, parameterised by expected substitutions.
-    scale = distance / (kappa + 2.0) if kappa + 2.0 else 0.0
-    e1 = np.exp(-4.0 * scale)
-    e2 = np.exp(-2.0 * scale * (kappa + 1.0))
-    same = 0.25 + 0.25 * e1 + 0.5 * e2
-    transition = 0.25 + 0.25 * e1 - 0.5 * e2
-    transversion = 0.25 - 0.25 * e1
+    same, transition, transversion = _k80_parts(distance, kappa)
 
     out = np.full((len(junction_nt), 4), transversion, dtype=np.float64)
     for q, c in enumerate(junction_nt.upper()):

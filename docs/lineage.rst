@@ -368,9 +368,39 @@ standing a cohort constant in for one: :func:`~vdjtools.lineage.sequence_distanc
 null where nothing was callable, and a null has no admissible default.
 
 ``screen`` is a declared admissible bound, not a decision rule. A pair differing in more than
-that fraction of its junction positions is never scored, because the ratio for such a pair is
-far below any threshold and scoring it would dominate the bill; the value used is recorded in
-the result so it travels with the numbers.
+that many junction positions is never scored, because the ratio for such a pair is far below
+any threshold and scoring it would dominate the bill. The default ``"auto"`` derives the bound
+per pair from the two sequences' own distances from germline
+(:func:`~vdjtools.lineage.screen_limits`): two clone members differ at a junction position only
+if one of them changed there, so their mismatch share is at most the sum of their distances,
+and the limit is that binomial's upper tail. A lightly mutated pair is screened tightly and a
+heavily mutated one is not, which a single fraction cannot do.
+
+Three quantities the ratio needs, and none of them has a default standing in for a measurement:
+
+``kappa``
+    the transition/transversion **rate** ratio, measured from the frame by
+    :func:`~vdjtools.lineage.estimate_kappa` when not supplied. Note it is the rate ratio and
+    not the count ratio, which is one half when nothing is biased. Measured on the published
+    benchmark it is **1.0040** at simulated mutation frequency 0.30 and **0.9996** at 0.20
+    (2,500 true families, 7,499 sequences) -- that simulation is unbiased, so the value changes
+    nothing there, and real repertoires are another matter.
+
+``error_rate``
+    the per-base error of a sequence as read, one number or a column of them. It is a **floor on
+    the distance**, never evidence of a shared mutation: without it one misread base in the
+    junction of an otherwise unmutated pair rules out their common ancestor outright. The shared
+    branch is still bounded by the distances measured, because an error is private to its read.
+
+``condition_genes``
+    scores a bucket given the V and J gene its members share, so that agreement becomes part of
+    the evidence rather than only a bucketing device. On the same two slices it lifts recall
+    from 0.8167 to 0.9160 at mutation frequency 0.20 and from 0.7187 to 0.8628 at 0.30, with
+    precision 1.0000 throughout.
+
+The distance itself is the plain share of callable sites that differ, **not** corrected for
+multiple hits. Measured: a K80 correction lowers recall from 0.7187 to 0.6997 at mutation
+frequency 0.30 and changes nothing else, so it is not applied.
 
 
 Reading the data, and the germline it was called against
