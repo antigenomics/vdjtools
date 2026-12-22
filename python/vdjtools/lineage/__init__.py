@@ -41,10 +41,10 @@ from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_posi
                     switch_count, to_dot, to_newick)
 
 from .likelihood import (junction_log_lr, lr_families, lr_pairs, markov_threshold,
-                         sequence_distances)
+                         sequence_distances, templated_log_lr)
 
 __all__ = ["branch_profile", "junction_log_lr", "lr_families", "lr_pairs",
-           "markov_threshold",
+           "markov_threshold", "templated_log_lr",
            "sequence_distances",
     "profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",

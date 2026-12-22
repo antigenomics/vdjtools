@@ -134,3 +134,69 @@ def test_sequence_distances_are_measured_per_sequence_and_null_when_nothing_is_c
     assert by_id["clean"] == 0.0
     assert by_id["mutated"] == pytest.approx(0.2)
     assert by_id["blank"] is None
+
+
+def test_the_templated_term_is_exactly_zero_when_nothing_is_shared_to_share():
+    """At ``t0 = 0`` the clonal and independent models coincide, so a pair with no departure
+    from germline earns nothing -- not a small positive number."""
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    germline = "ACGTACGTACGTACGTACGTACGTACGTACGT"
+    assert templated_log_lr(germline, germline, germline,
+                            distance_a=0.0, distance_b=0.0) == 0.0
+
+
+def test_shared_mutations_are_evidence_and_private_ones_are_not():
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    germline = "ACGTACGTACGTACGTACGTACGTACGTACGT" * 3
+    shared = list(germline)
+    for position in (5, 20, 41, 70):
+        shared[position] = "T" if shared[position] != "T" else "A"
+    a, b = list(shared), list(shared)
+    for position in (11, 33):
+        a[position] = "G" if a[position] != "G" else "C"
+    for position in (55, 77):
+        b[position] = "G" if b[position] != "G" else "C"
+    distance = 6 / len(germline)
+    together = templated_log_lr(germline, "".join(a), "".join(b),
+                                distance_a=distance, distance_b=distance)
+
+    apart_a, apart_b = list(germline), list(germline)
+    for position in (3, 17, 29, 44, 61, 88):
+        apart_a[position] = "T" if apart_a[position] != "T" else "A"
+    for position in (8, 24, 37, 52, 66, 91):
+        apart_b[position] = "T" if apart_b[position] != "T" else "A"
+    separately = templated_log_lr(germline, "".join(apart_a), "".join(apart_b),
+                                  distance_a=distance, distance_b=distance)
+    assert together > 0.0 > separately
+    assert together - separately > 10.0  # same mutation count, opposite verdicts
+
+
+def test_a_rate_multiplier_cannot_manufacture_evidence_where_there_is_none():
+    """Targeting scales every branch at a position, so it cannot break the ``t0 = 0`` identity."""
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    germline = "ACGTACGTACGTACGTACGTACGTACGTACGT"
+    rng = np.random.default_rng(7)
+    rates = rng.uniform(0.2, 5.0, len(germline))
+    assert templated_log_lr(germline, germline, germline, distance_a=0.0, distance_b=0.0,
+                            rates=rates) == 0.0
+
+
+def test_unreadable_positions_contribute_nothing_rather_than_a_guess():
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    germline = "ACGTACGTACGTACGTACGTACGTACGTACGT"
+    a = "ACGTACGTACGTACGTACGTACGTACGTACGT"
+    masked = "NNNNACGTACGTACGTACGTACGTACGTACGT"
+    trimmed = germline[4:]
+    assert templated_log_lr(germline, masked, masked, distance_a=0.01, distance_b=0.01) == \
+        templated_log_lr(trimmed, a[4:], a[4:], distance_a=0.01, distance_b=0.01)
+
+
+def test_an_alignment_whose_rows_disagree_about_length_is_refused():
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    with pytest.raises(ValueError, match="one alignment"):
+        templated_log_lr("ACGT", "ACG", "ACGT", distance_a=0.01, distance_b=0.01)

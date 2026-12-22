@@ -34,9 +34,13 @@ import math
 import numpy as np
 import polars as pl
 
+from ..model.weighted import BASES, _PURINE
+
 __all__ = [
+    "SHARED_GRID",
     "lr_families",
     "markov_threshold",
+    "templated_log_lr",
     "junction_log_lr",
     "lr_pairs",
     "sequence_distances",
@@ -279,3 +283,127 @@ def lr_families(
         pl.lit(threshold).alias("log_lr_threshold"),
         pl.lit(screen).alias("screen"),
     )
+
+
+# ---- C-4: the templated region, where shared mutations live ---------------------------------
+
+#: Quadrature points for the shared-branch integral, as midpoints of equal sub-intervals.
+SHARED_GRID = 16
+
+
+def _k80_parts(distance, kappa: float):
+    """``(same, transition, transversion)`` probabilities of a K80 step over ``distance``.
+
+    ``distance`` may be an array, in which case each part has its shape.
+    """
+    distance = np.asarray(distance, dtype=np.float64)
+    scale = distance / (kappa + 2.0)
+    e1 = np.exp(-4.0 * scale)
+    e2 = np.exp(-2.0 * scale * (kappa + 1.0))
+    return 0.25 + 0.25 * e1 + 0.5 * e2, 0.25 + 0.25 * e1 - 0.5 * e2, 0.25 - 0.25 * e1
+
+
+def _step(distance, kappa: float) -> np.ndarray:
+    """K80 transition matrices, shape ``distance.shape + (4, 4)``."""
+    same, transition, transversion = _k80_parts(distance, kappa)
+    out = np.empty(np.shape(distance) + (4, 4), dtype=np.float64)
+    out[...] = transversion[..., None, None]
+    for base in range(4):
+        out[..., base, base] = same
+        out[..., base, _PURINE[base]] = transition
+    return out
+
+
+def _encode(sequence: str) -> np.ndarray:
+    codes = np.full(len(sequence), -1, dtype=np.int64)
+    for position, base in enumerate(sequence.upper()):
+        index = BASES.find(base)
+        if index >= 0:
+            codes[position] = index
+    return codes
+
+
+def templated_log_lr(
+    germline: str,
+    sequence_a: str,
+    sequence_b: str,
+    *,
+    distance_a: float,
+    distance_b: float,
+    rates=None,
+    kappa: float = 1.0,
+    grid: int = SHARED_GRID,
+) -> float:
+    """Natural-log likelihood ratio contributed by the V/J-templated region.
+
+    The junction carries no germline to compare against, so its evidence is the ancestral
+    junction's own generation probability. The templated region is the opposite: the germline is
+    known, and the evidence is **shared mutations** -- positions where both sequences departed
+    from the same germline base in the same direction.
+
+    Under the null the two sequences descend from the germline independently, over their own
+    measured distances. Under the clonal model they descend through one shared ancestor whose
+    own distance from germline, ``t0``, is integrated out uniformly over
+    ``[0, min(distance_a, distance_b)]`` on a ``grid``-point midpoint rule. **Both halves are
+    proper densities over the same data**, so the ratio keeps the null expectation of 1 that
+    :func:`markov_threshold` rests on -- which a profile over ``t0``, taking its maximum, would
+    not. At ``t0 = 0`` the two models coincide exactly, so a pair with no shared departure from
+    germline earns nothing here, which is the correct answer rather than a small positive one.
+
+    ``rates`` is an optional per-position rate multiplier -- the 5-mer targeting model's
+    mutability, so that agreement at a hot position counts for less than agreement at a cold
+    one. It scales every branch at that position, so it cannot change the ``t0 = 0`` identity.
+
+    ``distance_a`` and ``distance_b`` are plug-in measurements, not integrated out. The Markov
+    bound is exact in the ancestral junction and inherits their accuracy here; a distance badly
+    wrong in both sequences at once moves this term.
+
+    Positions where the germline or either sequence is unreadable contribute nothing.
+    """
+    if not len(germline) == len(sequence_a) == len(sequence_b):
+        raise ValueError(
+            "the germline and both sequences must be one alignment; got lengths "
+            f"{len(germline)}, {len(sequence_a)}, {len(sequence_b)}"
+        )
+    for name, value in (("distance_a", distance_a), ("distance_b", distance_b)):
+        if value is None or not np.isfinite(value) or value < 0.0:
+            raise ValueError(f"{name} must be a measured non-negative distance")
+    if grid < 1:
+        raise ValueError("grid must be a positive number of quadrature points")
+
+    g, a, b = _encode(germline), _encode(sequence_a), _encode(sequence_b)
+    keep = (g >= 0) & (a >= 0) & (b >= 0)
+    if not keep.any():
+        return 0.0
+    g, a, b = g[keep], a[keep], b[keep]
+    n = g.size
+    if rates is None:
+        rate = np.ones(n)
+    else:
+        rate = np.asarray(rates, dtype=np.float64)[keep]
+        if rate.shape != (n,) or not np.all(np.isfinite(rate) & (rate > 0)):
+            raise ValueError("rates must be one finite positive multiplier per aligned position")
+
+    rows = np.arange(n)
+    null = _step(distance_a * rate, kappa)[rows, g, a] * _step(distance_b * rate, kappa)[rows, g, b]
+    if not np.all(null > 0.0):
+        raise ValueError("a K80 step cannot have zero probability; check the distances")
+    log_null = float(np.log(null).sum())
+
+    ceiling = min(distance_a, distance_b)
+    if ceiling <= 0.0:
+        return 0.0
+    shared = (np.arange(grid) + 0.5) * (ceiling / grid)
+    log_alt = np.empty(grid)
+    for point, t0 in enumerate(shared):
+        root = _step(t0 * rate, kappa)[rows, g]                      # (n, 4), ancestor states
+        left = _step((distance_a - t0) * rate, kappa)[rows, :, a]    # (n, 4)
+        right = _step((distance_b - t0) * rate, kappa)[rows, :, b]
+        joint = (root * left * right).sum(axis=1)
+        log_alt[point] = -np.inf if np.any(joint <= 0.0) else float(np.log(joint).sum())
+    best = log_alt.max()
+    if not np.isfinite(best):
+        return -math.inf
+    # Uniform prior over the grid: the mean of the alternative's likelihood, in logs.
+    marginal = best + math.log(float(np.exp(log_alt - best).mean()))
+    return marginal - log_null
