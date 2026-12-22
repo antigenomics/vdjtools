@@ -163,7 +163,9 @@ int main() {
                 if (support == 0 || n == support - 1 || n == 8) pins[n] = (n + 1) / 55.0;
             std::vector<double> actual((N + 1) * 25), expected(actual.size());
             extend_ins_reference(seed, q0, N, masks, pins, transitions, bias, expected);
-            extend_ins_into(seed, q0, N, masks, pins, transitions, bias, actual);
+            // nullptr is the unweighted emission set: this test compares against the
+            // reference implementation above, which has no per-position weights.
+            extend_ins_into(seed, q0, N, masks, nullptr, pins, transitions, bias, actual);
             for (size_t i = 0; i < actual.size(); ++i)
                 if (std::abs(actual[i] - expected[i]) > 1e-13 * std::max(actual[i], expected[i])) {
                     std::cerr << "insertion endpoint failed: " << q0 << ' ' << i << '\n';
@@ -189,9 +191,9 @@ int main() {
     // Reusing preparation after a shorter/zero input must clear all active cells.
     PrefixPreparation prepared;
     std::vector<double> seeds((N + 1) * 25, 0.25);
-    prepared.prepare(seeds, N - 1, masks);
+    prepared.prepare(seeds, N - 1, masks, nullptr);
     std::fill(seeds.begin(), seeds.end(), 0.0);
-    prepared.prepare(seeds, 4, masks);
+    prepared.prepare(seeds, 4, masks, nullptr);
     if (std::any_of(prepared.first.begin(), prepared.first.end(), [](double x) { return x != 0.0; }) ||
         std::any_of(prepared.second.begin(), prepared.second.end(), [](double x) { return x != 0.0; }) ||
         std::any_of(prepared.first_any.begin(), prepared.first_any.end(), [](char x) { return x != 0; }))
