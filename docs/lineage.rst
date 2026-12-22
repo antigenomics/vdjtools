@@ -351,8 +351,16 @@ because ``prod_q W_1[q, a_q] W_2[q, a_q]`` is exactly the weight one shared ance
    from vdjtools.model import load_bundled
 
    model = load_bundled("IGH")
-   lr_families(df, model, alpha=0.05)        # clone_id, and the threshold it used
-   markov_threshold(df.height, 0.05)         # what a pair had to clear
+   lr_families(df, model)                    # clone_id, and the threshold it used
+   markov_threshold(df.height)               # what a pair had to clear
+   lr_families(df, model, alpha=1e-6)        # a tighter operating point
+
+``alpha`` defaults to :data:`~vdjtools.lineage.DEFAULT_ALPHA`, **1e-3**, and that value is
+measured rather than conventional -- see :ref:`lineage-impossible-edges` for the two-donor pool
+it comes from. On the published benchmark the same change is pure cost, because that panel has
+no false link to remove at either value: recall 0.9160 to 0.8230 at simulated mutation frequency
+0.20 and 0.8628 to 0.7415 at 0.30, precision 1.0000 and zero false links throughout (2,500
+families, 7,499 sequences). Pass ``alpha=0.05`` for the looser operating point.
 
 **The threshold is not fitted.** Under the null a likelihood ratio has expectation 1, so over
 the :math:`N(N-1)/2` pairs of a repertoire, admitting a pair at
@@ -543,9 +551,19 @@ are related, where a reversion is an ordinary parsimony artefact rather than a w
 interiors. Pooling two donors makes every link spanning them false by construction: over six
 reproducible subsamples (1,145 to 2,189 clonotypes each, 503,655 linked pairs in all) there are
 **198 cross-donor pairs**, all of them in one subsample, and on that subsample tightening alpha
-from 5e-2 to 1e-3 to 1e-6 takes them from **198 to 72 to 6** while the links fall 37 %. Note
-what this measurement can and cannot see: a false link between two sequences of the *same*
-donor is invisible to it, so the cross-donor rate is a lower bound on the false-link rate.
+from 5e-2 to 1e-3 to 1e-6 takes them from **198 to 72 to 6** while the links fall 37 %. At 1e-3
+the single chained cross-donor family becomes two. That is where
+:data:`~vdjtools.lineage.DEFAULT_ALPHA` comes from: 1e-3 costs 5 % of the links and removes
+nearly two thirds of the demonstrably false ones.
+
+**The within-donor false-link rate is not measurable and that is a property of the biology, not
+a gap in this benchmark.** A false link between two sequences of one donor is invisible to the
+cross-donor construction, so the rate above is a lower bound -- and no sorting design closes it.
+Sorting purity alone puts naive cells into a plasma-cell gate and the reverse, so one percent
+carry-over is a thousand clonotypes in the wrong compartment and can seat a plasma-cell clone at
+the top of a naive one; cross-sample contamination does the same across libraries. A
+compartment pair is therefore never a pair that cannot share a clone, and a design that
+promised one would be measuring its own gate.
 
 Two things to read off it. **The screen stops deciding anything past 0.20**: widening it from
 0.20 to 0.50 takes the likelihood ratio's links from 74,559 to 75,295 and leaves the family

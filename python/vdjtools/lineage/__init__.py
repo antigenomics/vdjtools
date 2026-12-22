@@ -41,12 +41,13 @@ from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_posi
                     switch_count, to_dot, to_newick)
 
 from .imgt import imgt_positions, to_imgt
-from .likelihood import (clonal_log_lr, estimate_kappa, junction_log_lr, lr_families, lr_pairs,
+from .likelihood import (DEFAULT_ALPHA, clonal_log_lr, estimate_kappa, junction_log_lr,
+                         lr_families, lr_pairs,
                          markov_threshold, screen_limits, sequence_distances, templated_log_lr,
                          templated_log_lr_pairs)
 
 __all__ = ["branch_profile", "clonal_log_lr", "junction_log_lr", "lr_families", "lr_pairs",
-           "markov_threshold", "templated_log_lr", "templated_log_lr_pairs",
+           "markov_threshold", "DEFAULT_ALPHA", "templated_log_lr", "templated_log_lr_pairs",
            "sequence_distances", "estimate_kappa", "screen_limits", "imgt_positions", "to_imgt",
     "profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",

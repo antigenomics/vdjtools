@@ -43,6 +43,7 @@ __all__ = [
     "screen_limits",
     "templated_log_lr_pairs",
     "lr_families",
+    "DEFAULT_ALPHA",
     "markov_threshold",
     "templated_log_lr",
     "junction_log_lr",
@@ -51,7 +52,20 @@ __all__ = [
 ]
 
 
-def markov_threshold(n_sequences: int, alpha: float = 0.05) -> float:
+DEFAULT_ALPHA = 1e-3
+"""Expected false links a search is allowed, and the measured reason for the value.
+
+Measured on a two-donor pool where every cross-donor link is false by construction: 5e-2 gives
+198 cross-donor pairs of 68,475 links, 1e-3 gives 72 of 64,851, and 1e-6 gives 6 of 43,053.
+So 1e-3 costs 5 percent of the links and removes nearly two thirds of the demonstrably false
+ones, and at 1e-3 the one chained cross-donor family becomes two. Inside a single donor alpha is
+a weak lever -- 5e-2 to 1e-12 moves links by 13 percent and the backwards-switch rate from
+1.45 to 1.35 percent -- because what it removes is bridges between families, not family
+interiors (3,919 clonotypes, 62 buckets, 505,509 candidate pairs).
+"""
+
+
+def markov_threshold(n_sequences: int, alpha: float = DEFAULT_ALPHA) -> float:
     """Natural-log :math:`\\Lambda` a pair must exceed, for at most ``alpha`` expected false links.
 
     Under the null the likelihood ratio has expectation 1, so Markov's inequality bounds the
@@ -292,7 +306,7 @@ def lr_families(
     model,
     *,
     key: str = "junction_nt",
-    alpha: float = 0.05,
+    alpha: float = DEFAULT_ALPHA,
     bucket_by: tuple[str, ...] = ("v_call", "j_call"),
     distances: pl.DataFrame | None = None,
     screen: float | str = "auto",

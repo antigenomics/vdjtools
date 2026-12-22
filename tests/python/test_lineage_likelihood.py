@@ -74,9 +74,11 @@ def test_the_joint_term_is_the_elementwise_product_of_the_two_emission_matrices(
 
 
 def test_clonal_pairs_clear_the_threshold_and_unrelated_ones_do_not():
+    # At alpha = 0.05, so that this pins the ORDERING. The tighter default costs recall and the
+    # test below pins that cost rather than letting this one hide it.
     model, length, pool = _pool()
     rng = np.random.default_rng(1)
-    threshold = markov_threshold(1000)
+    threshold = markov_threshold(1000, 0.05)
     clonal, unrelated = [], []
     for k in range(8):
         ancestor, v_call, j_call = pool[k]
@@ -90,6 +92,10 @@ def test_clonal_pairs_clear_the_threshold_and_unrelated_ones_do_not():
             distance_a=3 / length, distance_b=4 / length, kappa=1.0,
         ))
     assert min(clonal) > threshold > max(unrelated)
+    # The library default is tighter, and what it buys is paid for in recall: one of these eight
+    # clonal pairs (17.60 nats) falls below it. Nothing here moves it back.
+    assert markov_threshold(1000) > threshold
+    assert sum(x > markov_threshold(1000) for x in clonal) == 7
 
 
 def test_the_batch_is_the_per_pair_loop():
