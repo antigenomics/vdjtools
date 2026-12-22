@@ -40,7 +40,12 @@ from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_posi
                     family_trees, from_newick, lineage_tree, node_labels, node_observations,
                     switch_count, to_dot, to_newick)
 
-__all__ = ["branch_profile",
+from .likelihood import (junction_log_lr, lr_families, lr_pairs, markov_threshold,
+                         sequence_distances)
+
+__all__ = ["branch_profile", "junction_log_lr", "lr_families", "lr_pairs",
+           "markov_threshold",
+           "sequence_distances",
     "profile", "profile_summary", "region_map", "IMGT_V_REGIONS", "IMGT_V_LENGTH",
            "STATUSES", "MASK_REASONS", "manifest",
            "TargetingModel", "fit_targeting", "load_targeting", "targeting_weights",

@@ -135,6 +135,28 @@ PYBIND11_MODULE(_core, m) {
           "ball). Exact by default; approximate_tandem explicitly requests supported rank-one history weights. "
           "Threads preserve outputs within a mode; threads=0 -> serial (Python APIs resolve allocation).");
 
+    m.def("pgen_weighted",
+          [](const vdjtools::PackedModel& model, const std::vector<double>& weights,
+             int v_idx, int j_idx, bool stop_free) {
+              if (weights.empty() || weights.size() % 4 != 0)
+                  throw std::invalid_argument("weights must be junction-length by 4");
+              for (double x : weights)
+                  if (!std::isfinite(x) || x < 0.0)
+                      throw std::invalid_argument("emission weights must be finite and nonnegative");
+              return vdjtools::pgen_weighted(model, weights.data(),
+                                             static_cast<int>(weights.size()) / 4, v_idx, j_idx,
+                                             stop_free);
+          },
+          py::arg("model"), py::arg("weights"), py::arg("v_idx") = -1, py::arg("j_idx") = -1,
+          py::arg("stop_free") = true, py::call_guard<py::gil_scoped_release>(),
+          "Weighted-emission nucleotide Pgen: sum over every junction the model can generate, each "
+          "weighted by the product of its per-position base weights (row-major, length 4N).");
+    m.def("pgen_weighted_batch", &vdjtools::pgen_weighted_batch, py::arg("model"),
+          py::arg("weights"), py::arg("v_idxs") = std::vector<int>{},
+          py::arg("j_idxs") = std::vector<int>{}, py::arg("stop_free") = true,
+          py::arg("threads") = 0, py::call_guard<py::gil_scoped_release>(),
+          "Batch pgen_weighted, parallelized across queries; bitwise-identical to the serial loop.");
+
     // Admission counts packed capacities and all simultaneously live DP families.
     // The model already exists: including it is conservative for remaining-memory guards.
     m.def("_selection_workspace_bytes", [](const PackedModel& model, size_t max_aa,

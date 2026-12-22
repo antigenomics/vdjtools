@@ -40,8 +40,18 @@ from .selection import (ALICE_TRB_SELECTION_Q, selection_mass, fit_selection_fac
 from .schema import Manifest
 from .stitch import stitch_contig, stitch_frame
 from .viterbi import Scenario, best_scenario, infer_nt, infer_nt_batch
+from .weighted import (
+    BASES,
+    pgen_weighted,
+    pgen_weighted_batch,
+    substitution_weights,
+)
 
 __all__ = [
+    "BASES",
+    "pgen_weighted",
+    "pgen_weighted_batch",
+    "substitution_weights",
     "ALICE_TRB_SELECTION_Q",
     "selection_mass",
     "selection_factor",

@@ -111,6 +111,25 @@ double pgen_aa_hamming1(const PackedModel& m, const std::string& aa, int v_idx, 
 // allowed codons either way. ``L`` is the length in amino acids; v_idx/j_idx as above.
 double pgen_aa_masked(const PackedModel& m, const uint64_t* allowed, int L, int v_idx, int j_idx);
 
+// Weighted-emission Pgen: ``sum_b Pgen(b) * prod_q W[q][b_q]`` over every junction ``b`` of length
+// ``N`` nucleotides the model can generate, where ``W`` is row-major junction-length-by-4
+// (``W[q * 4 + b]``, bases A,C,G,T = 0..3) and nonnegative. This is the smeared form clonal
+// inference needs: a hypermutated junction must never reach ``pgen_nt``, which asks for one exact
+// nucleotide string. A one-hot ``W`` with ``stop_free=false`` reproduces ``pgen_nt`` bitwise; a
+// flat ``W`` of ones with ``stop_free=true`` reproduces the all-X degenerate Pgen. ``stop_free``
+// keeps OLGA's 'X' convention that the ancestral junction carries no stop codon. ``N`` must be a
+// positive multiple of 3. v_idx/j_idx as above.
+double pgen_weighted(const PackedModel& m, const double* W, int N, int v_idx, int j_idx,
+                     bool stop_free);
+
+// Batch ``pgen_weighted``, parallelized across queries; bitwise-identical to the serial loop.
+// ``weights[i]`` is one query's row-major matrix, so its length is 4 times that junction's length.
+std::vector<double> pgen_weighted_batch(const PackedModel& m,
+                                        const std::vector<std::vector<double>>& weights,
+                                        const std::vector<int>& v_idxs,
+                                        const std::vector<int>& j_idxs,
+                                        bool stop_free, int nthreads);
+
 // Total Pgen of every amino-acid CDR3 matching a motif given as per-position residue sets:
 // ``allowed[c]`` is the string of residues permitted at position c, where an empty string or one
 // containing 'X' means a wildcard (any of the 20 amino acids). One masked DP pass whatever the sets
