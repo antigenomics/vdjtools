@@ -384,7 +384,13 @@ Three quantities the ratio needs, and none of them has a default standing in for
     not the count ratio, which is one half when nothing is biased. Measured on the published
     benchmark it is **1.0040** at simulated mutation frequency 0.30 and **0.9996** at 0.20
     (2,500 true families, 7,499 sequences) -- that simulation is unbiased, so the value changes
-    nothing there, and real repertoires are another matter.
+    nothing there. Real repertoires are another matter: **1.953** on one donor and **1.912** on
+    another of a published IGH panel (ArrayExpress E-MTAB-11193, 3,919 and 3,998 clonotypes
+    sampled as whole V/J/length buckets), so the 1.0 that used to be assumed was wrong by
+    roughly a factor of two on real somatic hypermutation and right on every simulation. The
+    estimate carries a prior of one transition to two transversions -- the proportion an
+    unbiased process gives -- weighted :data:`~vdjtools.lineage.likelihood.KAPPA_PSEUDOCOUNT`,
+    so a thin cohort shrinks toward no bias instead of toward infinity.
 
 ``error_rate``
     the per-base error of a sequence as read, one number or a column of them. It is a **floor on
@@ -392,11 +398,111 @@ Three quantities the ratio needs, and none of them has a default standing in for
     junction of an otherwise unmutated pair rules out their common ancestor outright. The shared
     branch is still bounded by the distances measured, because an error is private to its read.
 
+    There is no default, and the right order of magnitude is known from two independent places.
+    Sequencing error is Phred: at a typical Phred 30-40 a single read carries 10\ :sup:`-3` to
+    10\ :sup:`-4` per base. Pre-amplification error is per base per cycle and survives
+    consensus: 0.31 to 5.29 x 10\ :sup:`-5` across six polymerases, with the linear
+    amplification that attaches a UMI costing 5 +/- 1 times a PCR cycle, so a 20-cycle first PCR
+    leaves roughly 0.6 x 10\ :sup:`-4` to 10\ :sup:`-3` per base [Shagin2017]_. Measured
+    directly against the constant region of a public UMI IGH panel, a molecule read once carries
+    3.4 x 10\ :sup:`-3` and one read twenty times or more carries **2.15 x 10\ :sup:`-4`** --
+    inside the band those polymerase rates predict, from a measurement that shares nothing with
+    them.
+
+.. [Shagin2017] Shagin DA, Shagina IA, Zaretsky AR, Barsova EV, Kelmanson IV, Lukyanov S,
+   Chudakov DM, Shugay M. A high-throughput assay for quantitative measurement of PCR errors.
+   *Sci Rep.* 2017;7(1):2718. doi:10.1038/s41598-017-02727-8
+
 ``condition_genes``
     scores a bucket given the V and J gene its members share, so that agreement becomes part of
     the evidence rather than only a bucketing device. On the same two slices it lifts recall
     from 0.8167 to 0.9160 at mutation frequency 0.20 and from 0.7187 to 0.8628 at 0.30, with
-    precision 1.0000 throughout.
+    precision 1.0000 throughout -- counted rather than rounded, 0 false links of 13,945 and
+    13,136 predicted pairs.
+
+.. _lineage-impossible-edges:
+
+Choosing an operating point without a truth label
+-------------------------------------------------
+
+A simulation has a truth column and a repertoire does not, so precision has to come from events
+that **cannot have happened**. Over the minimum spanning tree of each inferred family, four
+kinds of edge are impossible or near enough: a class-switch running backwards along the isotype
+order, a V or J allele changing inside a family, a change in the number of alignment indels, and
+a mutation parsimony has to reverse. None of them is a null model or a permutation -- nothing is
+shuffled, and each is counted on the inferred families themselves.
+
+Measured on one donor of E-MTAB-11193, 3,919 clonotypes in 62 buckets, 505,509 candidate pairs,
+measured kappa 1.953, mean V-region distance 0.0921:
+
+.. list-table::
+   :header-rows: 1
+
+   * - decision
+     - screen
+     - pairs scored
+     - links
+     - families
+     - largest
+     - backwards switches
+     - indel changes
+     - reversions
+   * - likelihood ratio
+     - 0.05
+     - 61,842
+     - 61,832
+     - 518
+     - 178
+     - 13 / 1,358
+     - 29 / 1,619
+     - 286 / 1,619
+   * - likelihood ratio
+     - 0.20
+     - 75,092
+     - 74,559
+     - 526
+     - 189
+     - 21 / 1,693
+     - 79 / 1,957
+     - 582 / 1,957
+   * - likelihood ratio
+     - auto
+     - 167,171
+     - 75,295
+     - 521
+     - 189
+     - 25 / 1,725
+     - 87 / 1,990
+     - 618 / 1,990
+   * - screen alone
+     - 0.20
+     - 75,092
+     - 75,092
+     - 508
+     - 189
+     - 32 / 1,740
+     - 83 / 2,006
+     - 625 / 2,006
+   * - screen alone
+     - auto
+     - 167,171
+     - 167,171
+     - 83
+     - 789
+     - 106 / 2,381
+     - 159 / 2,623
+     - 1,346 / 2,623
+
+Two things to read off it. **The screen stops deciding anything past 0.20**: widening it from
+0.20 to 0.50 takes the likelihood ratio's links from 74,559 to 75,295 and leaves the family
+count and the largest family where they were, while the pairs scored grow sevenfold. So
+``screen="auto"`` is a cost control and ``alpha`` is the decision -- auto reaches the same links
+as the widest fixed screen having scored a third as many pairs.
+
+**And the screen alone runs away where the ratio does not.** At the same admissible bound,
+taking every screened pair as a link collapses 508 families into 83, puts 789 of 3,919
+clonotypes into one component, and quadruples the backwards-switch rate (4.47 % against 1.48 %).
+That is single-linkage chaining, and it is the failure the ratio exists to prevent.
 
 The distance itself is the plain share of callable sites that differ, **not** corrected for
 multiple hits. Measured: a K80 correction lowers recall from 0.7187 to 0.6997 at mutation
