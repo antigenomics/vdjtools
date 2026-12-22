@@ -319,6 +319,59 @@ result.
 How it measures against published clonal-inference methods on a simulated benchmark, and the two
 things that comparison does not license, are recorded in :mod:`vdjtools.lineage.families`.
 
+.. _lineage-likelihood-ratio:
+
+Clonal families by likelihood ratio
+-----------------------------------
+
+A junction threshold asks how far apart two sequences are. :mod:`vdjtools.lineage.likelihood`
+asks a different question: how surprising is their agreement under the model that generated
+them? Two sequences sharing a junction the recombination model makes readily are weak evidence;
+the same agreement on a junction it makes rarely is strong evidence. A distance cannot tell
+those apart, and that is why a fixed threshold loses recall as hypermutation rises -- recorded
+in :mod:`vdjtools.lineage.families` as a fall from recall 1.00 to 0.17 between simulated
+mutation frequencies 0.01 and 0.30, with precision never dropping.
+
+The statistic is a ratio of two marginal likelihoods over the ancestral junction ``a``, and
+neither of them guesses what ``a`` was:
+
+.. math::
+
+    \Lambda(s_1, s_2) = \frac{\sum_a P_\mathrm{gen}(a)\,P(s_1 \mid a, t_1)\,P(s_2 \mid a, t_2)}
+                              {\sum_a P_\mathrm{gen}(a)\,P(s_1 \mid a, t_1)\;
+                               \sum_a P_\mathrm{gen}(a)\,P(s_2 \mid a, t_2)}
+
+Every term is :func:`~vdjtools.model.pgen_weighted` and nothing else. The joint is that
+function applied to the **elementwise product** of the two sequences' emission matrices,
+because ``prod_q W_1[q, a_q] W_2[q, a_q]`` is exactly the weight one shared ancestor earns.
+
+.. code-block:: python
+
+   from vdjtools.lineage import lr_families, markov_threshold, sequence_distances
+   from vdjtools.model import load_bundled
+
+   model = load_bundled("IGH")
+   lr_families(df, model, alpha=0.05)        # clone_id, and the threshold it used
+   markov_threshold(df.height, 0.05)         # what a pair had to clear
+
+**The threshold is not fitted.** Under the null a likelihood ratio has expectation 1, so over
+the :math:`N(N-1)/2` pairs of a repertoire, admitting a pair at
+:math:`\log \Lambda > \log\frac{N(N-1)}{2} + \log\frac{1}{\alpha}` bounds the *expected*
+number of false links by :math:`\alpha` by Markov's inequality. Nothing is calibrated on a
+benchmark and no prevalence is estimated, so the bound does not inherit a benchmark's cohort.
+Contrast ``threshold="auto"``, whose offset is calibrated and says so.
+
+Two things the function will not do. It refuses two junctions of different lengths rather than
+aligning them, because one shared ancestor has one length and silently aligning two is an indel
+model nobody asked for. And it refuses a sequence with no measured distance rather than
+standing a cohort constant in for one: :func:`~vdjtools.lineage.sequence_distances` returns a
+null where nothing was callable, and a null has no admissible default.
+
+``screen`` is a declared admissible bound, not a decision rule. A pair differing in more than
+that fraction of its junction positions is never scored, because the ratio for such a pair is
+far below any threshold and scoring it would dominate the bill; the value used is recorded in
+the result so it travels with the numbers.
+
 
 Reading the data, and the germline it was called against
 --------------------------------------------------------

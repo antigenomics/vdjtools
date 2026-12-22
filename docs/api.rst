@@ -92,6 +92,11 @@ Import, germline reference and stitching
    :undoc-members:
    :show-inheritance:
 
+.. automodule:: vdjtools.model.weighted
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. automodule:: vdjtools.model.data
    :members:
    :undoc-members:
@@ -613,6 +618,11 @@ Selection strength as log odds of replacement against the targeting expectation.
 Clonal family inference by bucket-and-threshold single linkage.
 
 .. automodule:: vdjtools.lineage.families
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+.. automodule:: vdjtools.lineage.likelihood
    :members:
    :undoc-members:
    :show-inheritance:
