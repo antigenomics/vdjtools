@@ -262,8 +262,8 @@ def selection_reference(model, *, threads=0):
             .filter(pl.col('p_pre') > 0).sort('v_call', 'j_call', 'junction_aa_length'))
 
 
-def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.,
-                          shrinkage=1., threads=0):
+def fit_selection_profile(model, observations, *, kind='vj-length', length_model='binned',
+                          smoothing=1., shrinkage=1., threads=0):
     """Fit a normalized coarse selection shape with a shared smooth length curve.
 
     ``observations`` contains integer ``junction_aa_length`` and ``events``;
@@ -271,6 +271,16 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
     marginalized, and incompatible preliminary calls are reconsidered at their
     observed length. Only lengths with no eligible model mass are unsupported.
     The penalized likelihood sums probabilities over each compatible gene set.
+    ``length_model`` chooses how the length term is carried. ``'binned'`` is one free log
+    weight per observed length, smoothed by ``smoothing``, and refuses any length outside the
+    fitted support -- which on IGH means refusing the long junctions the locus really produces.
+    ``'gaussian'`` is two parameters, a mean and a scale, over the length deviation; it is
+    defined at every length, so a junction longer than anything in the fit is scored rather
+    than refused. ``smoothing`` is then **refused** rather than ignored, since the curve is smooth
+    by construction and has no second differences to penalize, and ``shrinkage`` penalizes only
+    the gene weights -- shrinking a fitted mean length toward zero would be a prior nobody asked
+    for.
+
     ``smoothing`` penalizes second differences of log length weights;
     positive ``shrinkage`` penalizes squared log weights and fixes their gauges.
     Both penalties use event-count likelihood units. The returned shape has
@@ -285,6 +295,13 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
 
     if kind not in {'length', 'vj-length'}:
         raise ValueError('profile kind must be length or vj-length')
+    if length_model not in {'binned', 'gaussian'}:
+        raise ValueError('length_model must be binned or gaussian')
+    if length_model == 'gaussian' and smoothing != 1.:
+        # A knob that is accepted and does nothing is this org's recorded release defect, so the
+        # gaussian curve refuses one rather than reporting a fit that ignored it: it is smooth by
+        # construction and has no second differences to penalize.
+        raise ValueError('smoothing has no meaning for a gaussian length model; leave it unset')
     if not np.isfinite(smoothing) or smoothing < 0 or not np.isfinite(shrinkage) or shrinkage <= 0:
         raise ValueError('finite nonnegative smoothing and positive shrinkage required')
     if not {'junction_aa_length', 'events'} <= set(observations.columns) or not observations.height:
@@ -367,10 +384,22 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
     logp0 = np.log(p0)
     ng = pairs.height if kind == 'vj-length' else 0
     nl = hi - lo + 1
+    gaussian = length_model == 'gaussian'
+    grid = np.arange(lo, hi + 1, dtype=float)
+    # A Gaussian length term is two numbers whatever the support is, and it is defined off the
+    # support as well as on it -- which is the whole reason it is here. The binned curve refuses
+    # a junction longer than anything it saw, and IGH produces those.
+    nparam = 2 if gaussian else nl
+
+    def curve(theta):
+        if not gaussian:
+            return theta[ng:]
+        mean, scale = theta[ng], np.exp(theta[ng + 1])
+        return -0.5 * ((grid - mean) / scale) ** 2
 
     def objective(theta):
         a = theta[:ng] if ng else np.zeros(1)
-        b = theta[ng:]
+        b = curve(theta)
         logcell = logp0 + a[gi] + b[li]
         logz = logsumexp(logcell)
         maxima = np.full(len(y), -np.inf)
@@ -380,8 +409,21 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
         logden = maxima + np.log(sums)
         posterior = np.bincount(ci, weights=y[oi] * edge / sums[oi], minlength=len(p0))
         residual = n * np.exp(logcell - logz) - posterior
-        gradient = np.r_[np.bincount(gi, weights=residual, minlength=ng) if ng else [],
-                         np.bincount(li, weights=residual, minlength=nl)]
+        gene_gradient = np.bincount(gi, weights=residual, minlength=ng) if ng else []
+        by_length = np.bincount(li, weights=residual, minlength=nl)
+        if gaussian:
+            mean, scale = theta[ng], np.exp(theta[ng + 1])
+            deviation = (grid - mean) / scale
+            # d/dmean and d/dlog-scale of -(L-mean)^2 / (2 scale^2), chained through the grid.
+            gradient = np.r_[gene_gradient,
+                             float(np.dot(by_length, deviation / scale)),
+                             float(np.dot(by_length, deviation ** 2))]
+            # Shrinkage fixes the gene gauge; a fitted mean length is a measurement, not a
+            # parameter to pull toward zero.
+            penalty = .5 * shrinkage * float(np.dot(theta[:ng], theta[:ng])) if ng else 0.
+            gradient[:ng] += shrinkage * theta[:ng]
+            return (n * logz - np.dot(y, logden) + penalty) / n, gradient / n
+        gradient = np.r_[gene_gradient, by_length]
         second = np.diff(b, n=2)
         penalty = .5 * (shrinkage * np.dot(theta, theta) + smoothing * np.dot(second, second))
         gradient += shrinkage * theta
@@ -390,17 +432,28 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
         gradient[ng+2:] += smoothing * second
         return (n * logz - np.dot(y, logden) + penalty) / n, gradient / n
 
+    start = np.zeros(ng + nparam)
+    if gaussian:
+        # Start from the events' own mean and spread, so the fit begins at a measurement.
+        observed = cells['junction_aa_length'].to_numpy().astype(float)[ci]
+        counts = y[oi]
+        mean = float(np.average(observed, weights=counts))
+        spread = float(np.sqrt(np.average((observed - mean) ** 2, weights=counts)))
+        start[ng], start[ng + 1] = mean, np.log(max(spread, 0.5))
     with numerical_kernels(budget):
-        result = minimize(objective, np.zeros(ng + nl), jac=True, method='L-BFGS-B',
+        result = minimize(objective, start, jac=True, method='L-BFGS-B',
                           options={'maxiter': 2000, 'ftol': 1e-12, 'gtol': 1e-9})
     if not result.success or not np.all(np.isfinite(result.x)):
         raise RuntimeError(f'selection-profile optimization failed: {result.message}')
     a = result.x[:ng] if ng else np.zeros(1)
-    b = result.x[ng:]
-    profile = dict(version=1, kind=kind, parameter_sha256=_selection_model_hash(model), length_min=lo, log_length=b.tolist(),
+    b = curve(result.x)
+    profile = dict(version=1, kind=kind, length_model=length_model,
+        parameter_sha256=_selection_model_hash(model), length_min=lo, log_length=b.tolist(),
         log_vj=[dict(v_call=v, j_call=j, log_q=float(a[i])) for i, v, j in pairs.iter_rows()] if ng else [],
         log_normalizer=float(logsumexp(logp0 + a[gi] + b[li])), eligible_mass=eligible_mass,
         smoothing=float(smoothing), shrinkage=float(shrinkage),
+        length_mean=float(result.x[ng]) if gaussian else None,
+        length_scale=float(np.exp(result.x[ng + 1])) if gaussian else None,
         fit=dict(iterations=int(result.nit), penalized_nll_per_event=float(result.fun),
                  max_gradient_per_event=float(np.max(np.abs(result.jac)))),
         audit=dict(input_events=input_events, supported_events=int(n), unsupported_events=input_events-int(n),
@@ -414,6 +467,25 @@ def fit_selection_profile(model, observations, *, kind='vj-length', smoothing=1.
     return profile
 
 
+def _length_log_weight(profile, lengths):
+    """Log length weight of a fitted profile, before its normalizer.
+
+    One definition for both evaluators. A ``'binned'`` profile refuses a length it never saw --
+    the curve simply has no value there, and inventing one would be a borrowed constant. A
+    ``'gaussian'`` profile is defined at every length by construction, which is why it exists:
+    IGH junctions reach lengths no fit's support covers, and refusing them is not an answer.
+    """
+    values = np.asarray(lengths, dtype=float)
+    if profile.get('length_model', 'binned') == 'gaussian':
+        mean, scale = float(profile['length_mean']), float(profile['length_scale'])
+        return -0.5 * ((values - mean) / scale) ** 2
+    curve = np.asarray(profile['log_length'], dtype=float)
+    index = values.astype(np.intp) - int(profile['length_min'])
+    if np.any((index < 0) | (index >= len(curve))):
+        raise ValueError('length outside fitted selection-profile support')
+    return curve[index]
+
+
 def selection_profile_factors(profile, lengths, v=None, j=None):
     """Evaluate a fitted shape on canonical V/J genes and anchored AA lengths."""
     import polars as pl
@@ -421,11 +493,7 @@ def selection_profile_factors(profile, lengths, v=None, j=None):
     values = np.asarray(lengths, dtype=float)
     if values.ndim != 1 or not np.all(np.isfinite(values) & (values == np.floor(values))):
         raise ValueError('one-dimensional integer AA lengths required')
-    curve = np.asarray(profile['log_length'], dtype=float)
-    index = values.astype(np.intp) - int(profile['length_min'])
-    if np.any((index < 0) | (index >= len(curve))):
-        raise ValueError('length outside fitted selection-profile support')
-    logweight = curve[index] - float(profile['log_normalizer'])
+    logweight = _length_log_weight(profile, values) - float(profile['log_normalizer'])
     if profile['kind'] == 'vj-length':
         if v is None or j is None or len(v) != len(values) or len(j) != len(values):
             raise ValueError('aligned V/J gene calls required for vj-length factors')
@@ -481,11 +549,7 @@ def selection_pgen_aa_batch(model, sequences, profile, *, threads=0):
     if not seq.str.contains(r'^C[ACDEFGHIKLMNPQRSTVWY]*[FW]$').fill_null(False).all():
         raise ValueError('selection profiles require anchored stop-free AA junctions')
     lengths = seq.str.len_chars().to_numpy()
-    curve = np.asarray(profile['log_length'])
-    li = lengths.astype(np.intp) - profile['length_min']
-    if np.any((li < 0) | (li >= len(curve))):
-        raise ValueError('length outside fitted selection-profile support')
-    length_weights = np.exp(curve[li] - profile['log_normalizer'])
+    length_weights = np.exp(_length_log_weight(profile, lengths) - profile['log_normalizer'])
     if not np.all(np.isfinite(length_weights) & (length_weights > 0)):
         raise ValueError('selection length factor outside floating-point range')
     if profile['kind'] not in {'length', 'vj-length'}:
@@ -531,7 +595,8 @@ def load_selection_profile(report, model):
     elif not isinstance(report, dict):
         report = json.loads(Path(report).read_text())
     profile = report['selection_profile']
-    if profile.get('version') != 1 or profile.get('kind') not in {'length', 'vj-length'}:
+    if (profile.get('version') != 1 or profile.get('kind') not in {'length', 'vj-length'}
+            or profile.get('length_model', 'binned') not in {'binned', 'gaussian'}):
         raise ValueError('unsupported selection-profile schema')
     if profile['parameter_sha256'] != identity:
         raise ValueError('model parameters differ from selection-profile calibration')

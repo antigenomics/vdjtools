@@ -1857,7 +1857,7 @@ def calibrate_selection(
     max_events: Optional[int] = typer.Option(None, "--max-events", min=1, help="Sample at most this many receptor events before Pgen."),
     seed: int = typer.Option(42, "--seed", help="Reproducible event-sampling seed."),
     profile: str = typer.Option("global", "--profile", help="global | length | vj-length; coarse factors are opt-in."),
-    smoothing: float = typer.Option(1., "--smoothing", min=0, help="Second-difference penalty on shared log length factors."),
+    smoothing: float = typer.Option(1., "--smoothing", min=0, help="Second-difference penalty on shared log length factors. Binned length model only; a gaussian one refuses it."),
     shrinkage: float = typer.Option(1., "--shrinkage", min=0, help="Positive log-factor ridge penalty in event-count units."),
     threads: int = typer.Option(0, "--threads"),
 ):

@@ -373,7 +373,7 @@ struct LocalOrigin {
 // constrained. p is where the next segment (D for VDJ, J for VJ) starts. The insertion arrays are
 // passed in (VD for VDJ, VJ for VJ). ``jbind`` >= 0 folds the VJ gene weight P(J|V) into the V seed
 // (so Lf sums over V at fixed J); jbind < 0 uses P(V) alone (VDJ, where J decouples from V).
-void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
+void mk_left_tm(const PackedModel& m, const uint64_t* allowed, const double* W, int N, int v_idx,
                 const std::vector<double>& pins, const std::vector<double>& R,
                 const std::vector<double>& bias, int jbind,
                 std::vector<double>& Lf, std::vector<char>& lf_any,
@@ -391,7 +391,16 @@ void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
         }
         const auto& gv = m.cut_v[v];
         int Lv = gv.size();
+        // W enters a template segment as a prefix product over that allele's own bases, so a
+        // trim costs one lookup rather than a loop. pwv[len] covers CDR3 positions [0, len).
+        std::vector<double> pwv;
+        if (W) {
+            int lim = std::min(Lv, N);
+            pwv.assign(lim + 1, 1.0);
+            for (int k = 0; k < lim; ++k) pwv[k + 1] = pwv[k] * W[k * 4 + gv[k]];
+        }
         for (int len_v = 1; len_v <= std::min(Lv, N); ++len_v) {
+            if (W && pwv[len_v] == 0.0) continue;
             if (n_codon >= 0 && len_v > 3*n_codon) continue;
             if (origin && !origin->template_ok(0,0,len_v,0,m.germline_v_end[v])) continue;
             int div = Lv - len_v;
@@ -409,7 +418,7 @@ void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
             if (phase == 2 && !(allowed[len_v / 3] &
                     (0xfULL << (gv[len_v - 2] * 16 + gv[len_v - 1] * 4)))) continue;
             int a = gv[len_v - 1], b = (len_v >= 2) ? gv[len_v - 2] : -1;
-            seed[len_v * 25 + sidx(a, b)] += pv * pdv;
+            seed[len_v * 25 + sidx(a, b)] += W ? pv * pdv * pwv[len_v] : pv * pdv;
             has_seed[len_v] = 1;
         }
     }
@@ -425,6 +434,7 @@ void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
             bool ce = (mm % 3 == 2);
             uint64_t am = allowed[mm / 3];
             unsigned candidates = codon_nt_mask(am, mm % 3);
+            const double* ew = W ? W + mm * 4 : nullptr;
             std::fill(ncur.begin(), ncur.end(), 0.0);
             bool any = false;
             for (int s = 0; s < 25; ++s) {
@@ -434,6 +444,7 @@ void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
                 for (unsigned todo = candidates; todo; todo &= todo - 1) {
                     int nt = std::countr_zero(todo);
                     double mult = (ell == 1) ? bias[nt] : R[nt * 4 + p1];
+                    if (ew) mult *= ew[nt];
                     if (mult == 0.0) continue;
                     if (ce && !ok_codon(am, p2 * 16 + p1 * 4 + nt)) continue;
                     ncur[sidx(nt, p1)] += w * mult;
@@ -455,7 +466,7 @@ void mk_left_tm(const PackedModel& m, const uint64_t* allowed, int N, int v_idx,
 // Rb[p*25 + s] = sum_J P(D|J) P(J) P(delJ) over DJ insertion + J germline filling [p,N), trailing
 // state s = (nt[p], nt[p+1]); Pins(DJ) + bias baked in; complete codons in [p,N) constrained. The
 // DJ Markov reads 3'->5', so the backward pass extends leftward from the J boundary.
-void mk_right_tm(const PackedModel& m, const uint64_t* allowed, int N, int D, int j_idx,
+void mk_right_tm(const PackedModel& m, const uint64_t* allowed, const double* W, int N, int D, int j_idx,
                  std::vector<double>& Rb, std::vector<char>& rb_any, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
     Rb.assign((N + 1) * 25, 0.0);
     const auto& pins = m.ins_dj;
@@ -471,8 +482,19 @@ void mk_right_tm(const PackedModel& m, const uint64_t* allowed, int N, int D, in
         if (pdg == 0.0) continue;
         const auto& gj = m.cut_j[j];
         int Lj = gj.size();
+        // Suffix product of W over the J germline. Germline index t sits at CDR3 position
+        // N - Lj + t for every live trim, so one pass serves all of them.
+        std::vector<double> pwj;
+        if (W) {
+            pwj.assign(Lj + 1, 1.0);
+            for (int t = Lj - 1; t >= 0; --t) {
+                int q = N - Lj + t;
+                pwj[t] = (q >= 0 && q < N) ? pwj[t + 1] * W[q * 4 + gj[t]] : 0.0;
+            }
+        }
         for (int len_j = 1; len_j <= std::min(Lj, N); ++len_j) {
             int right = N - len_j, idxj = Lj - len_j;
+            if (W && pwj[idxj] == 0.0) continue;
             if (n_codon >= 0 && right < 3*(n_codon+n_codons)) continue;
             if (origin && !origin->template_ok(right,idxj,len_j,m.germline_j_start[j],Lj)) continue;
             if (idxj < 0 || idxj >= m.nbins_j) continue;
@@ -491,7 +513,7 @@ void mk_right_tm(const PackedModel& m, const uint64_t* allowed, int N, int D, in
                     (0x0001000100010001ULL << (gj[idxj] * 4 + gj[idxj + 1])))) continue;
             if (phase == 2 && !(allowed[right / 3] & (0x1111111111111111ULL << gj[idxj]))) continue;
             int cc = gj[idxj], dd = (len_j >= 2) ? gj[idxj + 1] : -1;
-            seed[right * 25 + sidx(cc, dd)] += pdg * pj * pdj;
+            seed[right * 25 + sidx(cc, dd)] += W ? pdg * pj * pdj * pwj[idxj] : pdg * pj * pdj;
             has_seed[right] = 1;
         }
     }
@@ -507,6 +529,7 @@ void mk_right_tm(const PackedModel& m, const uint64_t* allowed, int N, int D, in
             bool ce = (mm % 3 == 0);  // codon [mm,mm+1,mm+2] completes now
             uint64_t am = allowed[mm / 3];
             unsigned candidates = codon_nt_mask(am, mm % 3);
+            const double* ew = W ? W + mm * 4 : nullptr;
             std::fill(ncur.begin(), ncur.end(), 0.0);
             bool any = false;
             for (int s = 0; s < 25; ++s) {
@@ -516,6 +539,7 @@ void mk_right_tm(const PackedModel& m, const uint64_t* allowed, int N, int D, in
                 for (unsigned todo = candidates; todo; todo &= todo - 1) {
                     int nt = std::countr_zero(todo);
                     double mult = (ell == 1) ? bias[nt] : R[nt * 4 + c];
+                    if (ew) mult *= ew[nt];
                     if (mult == 0.0) continue;
                     if (ce && !ok_codon(am, nt * 16 + c * 4 + d)) continue;
                     ncur[sidx(nt, c)] += w * mult;
@@ -638,10 +662,12 @@ double contract_right(const double* state, const double* coefficients, int sole)
 // One fixed germline nucleotide ``nt`` at CDR3 position ``mm``, through the 25-state DP. False
 // when the codon masks leave no mass: every longer prefix is then zero too, so callers break.
 inline bool thread_one(std::vector<double>& dp, std::vector<double>& ndp, int nt, int mm,
-                       const uint64_t* allowed) {
+                       const uint64_t* allowed, const double* W) {
     bool ce = (mm % 3 == 2);
     uint64_t am = allowed[mm / 3];
     if (!(codon_nt_mask(am, mm % 3) & (1u << nt))) return false;
+    const double ew = W ? W[mm * 4 + nt] : 1.0;
+    if (ew == 0.0) return false;
     std::fill(ndp.begin(), ndp.end(), 0.0);
     bool any = false;
     for (int s = 0; s < 25; ++s) {
@@ -649,14 +675,14 @@ inline bool thread_one(std::vector<double>& dp, std::vector<double>& ndp, int nt
         if (w == 0.0) continue;
         int p1 = s / 5 - 1, p2 = s % 5 - 1;
         if (ce && !ok_codon(am, p2 * 16 + p1 * 4 + nt)) continue;
-        ndp[sidx(nt, p1)] += w;
+        ndp[sidx(nt, p1)] += W ? w * ew : w;
         any = true;
     }
     dp.swap(ndp);
     return any;
 }
 
-double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, int alen, int v_idx, int j_idx,
+double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, const double* W, int alen, int v_idx, int j_idx,
                     const std::vector<double>* shared_left = nullptr,
                     const std::vector<char>* shared_any = nullptr,
                     const double* pv_override = nullptr, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
@@ -667,7 +693,7 @@ double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, int alen, int 
     std::vector<int> first, last;
     std::vector<char> local_any, rb_any, live;
     if (!shared_left)
-        mk_left_tm(m, allowed, N, v_idx, m.ins_vd, m.R_vd, m.bias_vd, -1, local_left, local_any, pv_override, n_codon, origin);
+        mk_left_tm(m, allowed, W, N, v_idx, m.ins_vd, m.R_vd, m.bias_vd, -1, local_left, local_any, pv_override, n_codon, origin);
     const auto& Lf = shared_left ? *shared_left : local_left;
     const auto& lf_any = shared_any ? *shared_any : local_any;
     double total = 0.0;
@@ -681,19 +707,19 @@ double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, int alen, int 
         if (!lf_any[pos]) continue;
         for (int a = 0; a < 4; ++a) {
             std::copy_n(&Lf[pos * 25], 25, dp.begin());
-            if (!thread_one(dp, ndp, a, pos, allowed)) continue;
+            if (!thread_one(dp, ndp, a, pos, allowed, W)) continue;
             first_any[pos * 4 + a] = 1;
             std::copy(dp.begin(), dp.end(), &first_dp[(pos * 4 + a) * 25]);
             if (pos + 1 >= N) continue;
             for (int b = 0; b < 4; ++b) {
                 cur = dp;
-                if (thread_one(cur, ncur, b, pos + 1, allowed))
+                if (thread_one(cur, ncur, b, pos + 1, allowed, W))
                     second_weight[pos * 16 + a * 4 + b] = cur[sidx(b, a)];
             }
         }
     }
     for (int D : m.func_d) {
-        mk_right_tm(m, allowed, N, D, j_idx, Rb, rb_any, n_codon, n_codons, origin);
+        mk_right_tm(m, allowed, W, N, D, j_idx, Rb, rb_any, n_codon, n_codons, origin);
         // Empty, one-base and two-base prefixes recur across cuts of this D.
         // Their nonnegative boundary probabilities are local to this query/D.
         std::fill(short_results.begin(), short_results.end(), -1.0);
@@ -750,6 +776,7 @@ double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, int alen, int 
                             if (mm % 3 == 2 && !ok_codon(allowed[mm / 3], p2 * 16 + p1 * 4 + nt))
                                 break;
                             double w = dp[sole_state];
+                            if (W) { w *= W[mm * 4 + nt]; if (w == 0.0) break; }
                             sole_state = sidx(nt, p1);
                             dp[sole_state] = w;
                         } else if (ld == 1) {
@@ -806,6 +833,7 @@ double pgen_aa_vdj(const PackedModel& m, const uint64_t* allowed, int alen, int 
 // read 5'->3' like VD), accumulating Pins·bias·markov (codon-constrained) into Mf[q*25+s] for
 // q in [q0, N]. Same recurrence as mk_left_tm's insertion loop but seeded from an arbitrary state.
 void extend_ins_into(const std::vector<double>& dp0, int q0, int N, const uint64_t* allowed,
+                     const double* W,
                      const std::vector<double>& pins, const std::vector<double>& R,
                      const std::vector<double>& bias, std::vector<double>& Mf, const LocalOrigin* origin = nullptr) {
     // At an insertion END the next block is fixed germline. Completed
@@ -838,9 +866,11 @@ void extend_ins_into(const std::vector<double>& dp0, int q0, int N, const uint64
         if (w == 0.0) continue;
         const int a = s / 5 - 1, b = s % 5 - 1;
         for (int c = 0; c < 4; ++c) {
-            if (bias[c] == 0.0 || (q0 % 3 == 2 &&
+            double bc = bias[c];
+            if (W) bc *= W[q0 * 4 + c];
+            if (bc == 0.0 || (q0 % 3 == 2 &&
                 !ok_codon(allowed[q0 / 3], b * 16 + a * 4 + c))) continue;
-            cur[phase == 2 ? c * 4 + a : c] += w * bias[c];
+            cur[phase == 2 ? c * 4 + a : c] += w * bc;
         }
     }
     for (int ell = 1; q0 + ell <= N && ell < (int)pins.size(); ++ell) {
@@ -860,21 +890,28 @@ void extend_ins_into(const std::vector<double>& dp0, int q0, int N, const uint64
         }
         if (q == N || ell + 1 == (int)pins.size() || (origin && !origin->insertion_ok(q))) break;
         std::fill_n(next, 16, 0.0);
+        const double* ewq = W ? W + q * 4 : nullptr;
         if (ph == 2) {
             for (int a = 0; a < 4; ++a) for (int b = 0; b < 4; ++b) {
                 const double w = cur[a * 4 + b];
                 if (w == 0.0) continue;
-                for (int c = 0; c < 4; ++c)
-                    if (R[c * 4 + a] != 0.0 && ok_codon(allowed[q / 3], b * 16 + a * 4 + c))
-                        next[c] += w * R[c * 4 + a];
+                for (int c = 0; c < 4; ++c) {
+                    double rc = R[c * 4 + a];
+                    if (ewq) rc *= ewq[c];
+                    if (rc != 0.0 && ok_codon(allowed[q / 3], b * 16 + a * 4 + c))
+                        next[c] += w * rc;
+                }
             }
         } else {
             for (int a = 0; a < 4; ++a) {
                 const double w = cur[a];
                 if (w == 0.0) continue;
-                for (int c = 0; c < 4; ++c)
-                    if (R[c * 4 + a] != 0.0)
-                        next[ph == 1 ? c * 4 + a : c] += w * R[c * 4 + a];
+                for (int c = 0; c < 4; ++c) {
+                    double rc = R[c * 4 + a];
+                    if (ewq) rc *= ewq[c];
+                    if (rc != 0.0)
+                        next[ph == 1 ? c * 4 + a : c] += w * rc;
+                }
             }
         }
         std::swap(cur, next);
@@ -887,7 +924,7 @@ struct PrefixPreparation {
     std::vector<double> first, second;
     std::vector<char> first_any;
 
-    void prepare(const std::vector<double>& left, int end, const uint64_t* allowed) {
+    void prepare(const std::vector<double>& left, int end, const uint64_t* allowed, const double* W) {
         first.assign((std::max(0, end) + 1) * 100, 0.0);
         second.assign((std::max(0, end) + 1) * 16, 0.0);
         first_any.assign((std::max(0, end) + 1) * 4, 0);
@@ -898,7 +935,7 @@ struct PrefixPreparation {
             if (std::none_of(seed, seed + 25, [](double w) { return w != 0.0; })) continue;
             for (int a = 0; a < 4; ++a) {
                 std::copy_n(seed, 25, dp.begin());
-                if (!thread_one(dp, ndp, a, pos, allowed)) continue;
+                if (!thread_one(dp, ndp, a, pos, allowed, W)) continue;
                 first_any[pos * 4 + a] = 1;
                 std::copy_n(dp.data(), 25, first.data() + (pos * 4 + a) * 25);
                 if (pos + 1 >= end) continue;
@@ -908,7 +945,7 @@ struct PrefixPreparation {
                     for (int c = -1; c < 4; ++c)
                         if ((pos + 1) % 3 != 2 || (c >= 0 && ok_codon(allowed[(pos + 1) / 3], c * 16 + a * 4 + b)))
                             w += dp[sidx(a, c)];
-                    second[pos * 16 + a * 4 + b] = w;
+                    second[pos * 16 + a * 4 + b] = W ? w * W[(pos + 1) * 4 + b] : w;
                 }
             }
         }
@@ -923,7 +960,7 @@ struct TandemScratch {
 // After two fixed bases the 25-state message has exactly one possible state.
 template<class Emit>
 void d_prefixes(const PackedModel& m, int d, const std::vector<double>& deletions,
-                PrefixPreparation& prepared, int end, const uint64_t* allowed, Emit emit, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
+                PrefixPreparation& prepared, int end, const uint64_t* allowed, const double* W, Emit emit, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
     if (end < 2) return;
     const auto& cut = m.cut_d[d];
     const int L = cut.size();
@@ -957,7 +994,8 @@ void d_prefixes(const PackedModel& m, int d, const std::vector<double>& deletion
                     const int p1 = sole / 5 - 1, p2 = sole % 5 - 1;
                     if (!(codon_nt_mask(allowed[mm / 3], mm % 3) & (1u << nt)) ||
                         (mm % 3 == 2 && !ok_codon(allowed[mm / 3], p2 * 16 + p1 * 4 + nt))) break;
-                    const double w = dp[sole];
+                    double w = dp[sole];
+                    if (W) { w *= W[mm * 4 + nt]; if (w == 0.0) break; }
                     sole = sidx(nt, p1);
                     // Only this slot is valid; every consumer uses sole.
                     dp[sole] = w;
@@ -1030,7 +1068,7 @@ double rank_one_residual(double sum, double diagonal, const double* weights,
 
 // D1->DD messages do not depend on J. Mix J-dependent history weights into
 // the right message before walking D2; linearity preserves every history.
-double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, int j_idx,
+double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, const double* W, int alen, int j_idx,
                        const std::vector<double>& Lf, TandemScratch& scratch,
                        const RankOneHistory* rank1 = nullptr, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
     const int N = 3 * alen, width = (N + 1) * 25;
@@ -1059,9 +1097,9 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
     if (active_d.empty()) return 0.0;
     for (size_t k = 0; k < js.size(); ++k)
         if (active_j[k])
-            mk_right_tm(m, allowed, N, -1, js[k], rights[k], rb_any, n_codon, n_codons, origin);
+            mk_right_tm(m, allowed, W, N, -1, js[k], rights[k], rb_any, n_codon, n_codons, origin);
     auto& first_prepared = scratch.first;
-    first_prepared.prepare(Lf, N - 2, allowed);
+    first_prepared.prepare(Lf, N - 2, allowed, W);
     double total = 0.0;
     // Only codon-compatible canonical boundary states can carry mass.
     std::vector<int> cells;
@@ -1083,7 +1121,7 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
     std::vector<std::vector<double>> middles(mix_left ? m.nD() : 0);
     for (int d1 : active_d) {
         std::fill(seeds.begin(), seeds.end(), 0.0);
-        d_prefixes(m, d1, tandem_first_deletions(m), first_prepared, N - 2, allowed,
+        d_prefixes(m, d1, tandem_first_deletions(m), first_prepared, N - 2, allowed, W,
             [&](int q, const double* state, double w, int sole) {
                 if (sole >= 0) seeds[q * 25 + sole] += w * state[sole];
                 else for (int s = 0; s < 25; ++s) seeds[q * 25 + s] += w * state[s];
@@ -1093,13 +1131,13 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
             const double* seed = seeds.data() + q * 25;
             if (std::none_of(seed, seed + 25, [](double w) { return w != 0.0; })) continue;
             std::copy_n(seed, 25, dp.begin());
-            extend_ins_into(dp, q, N - 2, allowed, m.ins_dd, m.R_dd, m.bias_dd, Mf, origin);
+            extend_ins_into(dp, q, N - 2, allowed, W, m.ins_dd, m.R_dd, m.bias_dd, Mf, origin);
         }
         if (mix_left) {
             middles[d1] = Mf;
             continue;
         }
-        second_prepared.prepare(Mf, N - 1, allowed);
+        second_prepared.prepare(Mf, N - 1, allowed, W);
         for (int d2 : m.func_d) {
             Rb.assign(width, 0.0);
             bool live = false;
@@ -1113,7 +1151,7 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
             }
             if (!live) continue;
             const auto coefficients = right_coefficients(Rb, N, allowed);
-            d_prefixes(m, d2, m.del_d2, second_prepared, N - 1, allowed,
+            d_prefixes(m, d2, m.del_d2, second_prepared, N - 1, allowed, W,
                 [&](int q, const double* state, double w, int sole) {
                     total += w * contract_right(state, coefficients.data() + q * 25, sole);
                 }, n_codon, n_codons, origin);
@@ -1150,8 +1188,8 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
                 for (int i : cells) Mf[i] += w * middles[d1][i];
             }
             if (!live) continue;
-            second_prepared.prepare(Mf, N - 1, allowed);
-            d_prefixes(m, d2, m.del_d2, second_prepared, N - 1, allowed,
+            second_prepared.prepare(Mf, N - 1, allowed, W);
+            d_prefixes(m, d2, m.del_d2, second_prepared, N - 1, allowed, W,
                 [&](int q, const double* state, double w, int sole) {
                     total += w * contract_right(state, coefficients.data() + q * 25, sole);
                 }, n_codon, n_codons, origin);
@@ -1164,7 +1202,7 @@ double pgen_aa_vdj_dd(const PackedModel& m, const uint64_t* allowed, int alen, i
 // For each J we build the left DP (V germline + VJ insertion, weighted by P(V)P(J|V)), then thread
 // the fixed J germline suffix over [N-len_j, N) and sum. O(nJ * N * 25) — replaces the old
 // per-scenario enumeration, which was ~1000x slower on VJ loci with many V/J alleles.
-double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, int alen, int v_idx, int j_idx,
+double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, const double* W, int alen, int v_idx, int j_idx,
                   const double* pv_override = nullptr, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
     int N = 3 * alen;
     double total = 0.0;
@@ -1193,7 +1231,7 @@ double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, int alen, int v
             }
         }
         if (!possible) continue;
-        mk_left_tm(m, allowed, N, v_idx, m.ins_vj, m.R_vj, m.bias_vj, j, Lf, lf_any, pv_override, n_codon, origin);
+        mk_left_tm(m, allowed, W, N, v_idx, m.ins_vj, m.R_vj, m.bias_vj, j, Lf, lf_any, pv_override, n_codon, origin);
         for (int len_j = 1; len_j <= std::min(Lj, N); ++len_j) {
             int p = N - len_j, idxj = Lj - len_j;
             if (n_codon >= 0 && p < 3*(n_codon+n_codons)) continue;
@@ -1208,6 +1246,8 @@ double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, int alen, int v
                 int mm = p + k, nt = gj[idxj + k];
                 bool ce = (mm % 3 == 2);
                 uint64_t am = allowed[mm / 3];
+                const double ew = W ? W[mm * 4 + nt] : 1.0;
+                if (ew == 0.0) { ok = false; break; }
                 std::fill(ndp.begin(), ndp.end(), 0.0);
                 bool any = false;
                 for (int s = 0; s < 25; ++s) {
@@ -1215,7 +1255,7 @@ double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, int alen, int v
                     if (w == 0.0) continue;
                     int p1 = s / 5 - 1, p2 = s % 5 - 1;
                     if (ce && !ok_codon(am, p2 * 16 + p1 * 4 + nt)) continue;
-                    ndp[sidx(nt, p1)] += w;
+                    ndp[sidx(nt, p1)] += W ? w * ew : w;
                     any = true;
                 }
                 dp.swap(ndp);
@@ -1235,18 +1275,37 @@ double pgen_aa_vj(const PackedModel& m, const uint64_t* allowed, int alen, int v
 static double pgen_aa_masked_scratch(const PackedModel& m, const uint64_t* allowed, int L,
                                      int v_idx, int j_idx, TandemScratch& scratch,
                                      const double* pv_override = nullptr,
-                                     const RankOneHistory* rank1 = nullptr, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr) {
-    if (!m.vdj) return pgen_aa_vj(m, allowed, L, v_idx, j_idx, pv_override, n_codon, n_codons, origin);
+                                     const RankOneHistory* rank1 = nullptr, int n_codon = -1, int n_codons = 1, const LocalOrigin* origin = nullptr,
+                                     const double* W = nullptr) {
+    if (!m.vdj) return pgen_aa_vj(m, allowed, W, L, v_idx, j_idx, pv_override, n_codon, n_codons, origin);
     // Share the V+VD message across both branches of the exact n_D mixture.
     if (!m.dd || !(m.p_nd2 > 0.0))
-        return m.p_nd1 * pgen_aa_vdj(m, allowed, L, v_idx, j_idx, nullptr, nullptr, pv_override, n_codon, n_codons, origin);
+        return m.p_nd1 * pgen_aa_vdj(m, allowed, W, L, v_idx, j_idx, nullptr, nullptr, pv_override, n_codon, n_codons, origin);
     std::vector<double> left;
     std::vector<char> any;
-    mk_left_tm(m, allowed, 3 * L, v_idx, m.ins_vd, m.R_vd, m.bias_vd, -1, left, any, pv_override, n_codon, origin);
+    mk_left_tm(m, allowed, W, 3 * L, v_idx, m.ins_vd, m.R_vd, m.bias_vd, -1, left, any, pv_override, n_codon, origin);
     double r = m.p_nd1 == 0.0 ? 0.0 :
-        m.p_nd1 * pgen_aa_vdj(m, allowed, L, v_idx, j_idx, &left, &any, nullptr, n_codon, n_codons, origin);
-    r += m.p_nd2 * pgen_aa_vdj_dd(m, allowed, L, j_idx, left, scratch, rank1, n_codon, n_codons, origin);
+        m.p_nd1 * pgen_aa_vdj(m, allowed, W, L, v_idx, j_idx, &left, &any, nullptr, n_codon, n_codons, origin);
+    r += m.p_nd2 * pgen_aa_vdj_dd(m, allowed, W, L, j_idx, left, scratch, rank1, n_codon, n_codons, origin);
     return r;
+}
+
+// Weighted-emission Pgen. ``W`` is a junction-length-by-4 matrix of per-position, per-base
+// emission weights laid out row-major (``W[q * 4 + b]``), and the return value is
+// ``sum_b Pgen(b) * prod_q W[q][b_q]`` over every junction ``b`` the model can generate at this
+// length. One-hot ``W`` reproduces ``pgen_nt`` bitwise; a flat ``W`` of ones reproduces the
+// all-X degenerate Pgen. ``stop_free`` keeps OLGA's 'X' convention (the ancestral junction may
+// not carry a stop codon); pass false to sum over every reading of the junction, which is what
+// makes the one-hot identity hold for an arbitrary in-frame nucleotide junction.
+double pgen_weighted(const PackedModel& m, const double* W, int N, int v_idx, int j_idx,
+                     bool stop_free) {
+    if (N <= 0 || N % 3 != 0)
+        throw std::invalid_argument(
+            "pgen_weighted needs an in-frame junction length: a positive multiple of 3");
+    std::vector<uint64_t> allowed(N / 3, stop_free ? mask_wildcard() : ~uint64_t{0});
+    TandemScratch scratch;
+    return pgen_aa_masked_scratch(m, allowed.data(), N / 3, v_idx, j_idx, scratch,
+                                  nullptr, nullptr, -1, 1, nullptr, W);
 }
 
 double pgen_aa_masked(const PackedModel& m, const uint64_t* allowed, int L, int v_idx, int j_idx) {
@@ -1419,6 +1478,39 @@ std::vector<double> pgen_aa_batch(const PackedModel& m, const std::vector<std::s
         return pgen_aa_masked_scratch(m, allowed.data(), aa.size(), vi(i), ji(i), scratch[worker],
                                       nullptr, approximate_tandem ? &factors : nullptr);
     }, m.vdj || mismatches == 1);
+}
+
+// Batch weighted-emission Pgen, parallelized across queries exactly as ``pgen_aa_batch`` is.
+// Each query carries its own junction-length-by-4 weight matrix; the packed model is shared
+// read-only, so the result is bitwise-identical to the serial loop at any thread count.
+std::vector<double> pgen_weighted_batch(const PackedModel& m,
+                                        const std::vector<std::vector<double>>& weights,
+                                        const std::vector<int>& v_idxs,
+                                        const std::vector<int>& j_idxs,
+                                        bool stop_free, int nthreads) {
+    if (nthreads < 0) throw std::invalid_argument("threads must be non-negative");
+    if ((!v_idxs.empty() && v_idxs.size() != weights.size()) ||
+        (!j_idxs.empty() && j_idxs.size() != weights.size()))
+        throw std::invalid_argument("query and gene-call batch lengths must match");
+    for (const auto& w : weights) {
+        if (w.empty() || w.size() % 12 != 0)
+            throw std::invalid_argument(
+                "each weight matrix must be junction-length by 4 with an in-frame length");
+        for (double x : w)
+            if (!std::isfinite(x) || x < 0.0)
+                throw std::invalid_argument("emission weights must be finite and nonnegative");
+    }
+    auto vi = [&](size_t i) { return v_idxs.empty() ? -1 : v_idxs[i]; };
+    auto ji = [&](size_t i) { return j_idxs.empty() ? -1 : j_idxs[i]; };
+    const size_t workers = std::min(weights.size(), static_cast<size_t>(std::max(1, nthreads)));
+    std::vector<TandemScratch> scratch(workers);
+    const uint64_t cell = stop_free ? mask_wildcard() : ~uint64_t{0};
+    return run_batch(weights.size(), nthreads, [&](size_t i, int worker) {
+        const int L = static_cast<int>(weights[i].size()) / 12;
+        std::vector<uint64_t> allowed(L, cell);
+        return pgen_aa_masked_scratch(m, allowed.data(), L, vi(i), ji(i), scratch[worker],
+                                      nullptr, nullptr, -1, 1, nullptr, weights[i].data());
+    }, true);
 }
 
 // Gene-dependent selection is linear in P(V). Prepare immutable J-specific
