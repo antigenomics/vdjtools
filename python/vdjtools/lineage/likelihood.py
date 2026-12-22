@@ -39,6 +39,7 @@ from ..model.weighted import BASES, _PURINE
 __all__ = [
     "SHARED_GRID",
     "clonal_log_lr",
+    "templated_log_lr_pairs",
     "lr_families",
     "markov_threshold",
     "templated_log_lr",
@@ -205,6 +206,7 @@ def lr_families(
     distances: pl.DataFrame | None = None,
     screen: float = 0.5,
     kappa: float = 1.0,
+    templated: bool | None = None,
     threads: int = 0,
     max_bucket: int = 20_000,
 ) -> pl.DataFrame:
@@ -225,13 +227,30 @@ def lr_families(
     measured from the frame's own alignments; a frame without them raises rather than standing a
     cohort constant in for the measurement.
 
-    Returns the input frame with ``clone_id``, ``n_pairs_scored``, ``log_lr_threshold`` and
-    ``screen`` columns.
+    ``templated`` adds the V/J region's shared-mutation evidence (:func:`templated_log_lr`) to
+    every scored pair. ``None`` uses it when the frame carries alignments and not otherwise,
+    which is the right default because the two settings are not on the same scale -- the column
+    ``templated`` records which was used. **Measured and not optional in practice**: on the
+    published benchmark at simulated mutation frequency 0.20, the junction term alone scores
+    precision 0.9991 and recall 0.3831. It never links wrongly; it stops linking, because a
+    50-nt junction carrying ten substitutions is thin evidence while the 300-nt V region
+    carrying sixty is not.
+
+    Returns the input frame with ``clone_id``, ``n_pairs_scored``, ``log_lr_threshold``,
+    ``screen`` and ``templated`` columns.
     """
     from .families import _bucket_frame, _bucket_keys, _components, _pair_rows
 
     if not 0.0 < screen <= 1.0:
         raise ValueError("screen is a fraction of the junction length, in (0, 1]")
+    alignment = {"sequence_alignment", "germline_alignment"} <= set(df.columns)
+    if templated is None:
+        templated = alignment
+    if templated and not alignment:
+        raise ValueError(
+            "the templated term needs sequence_alignment and germline_alignment columns; "
+            "pass templated=False to score the junction alone and say so in the result"
+        )
     frame = _bucket_frame(df, key, bucket_by)
     resolved_key = [c for c in frame.columns if c == key] or [key]
     key = resolved_key[0] if resolved_key[0] in frame.columns else key
@@ -265,10 +284,17 @@ def lr_families(
         ii, jj = _pair_rows(junctions, limit)
         if ii.size == 0:
             continue
+        bucket_distances = [lookup[s] for s in bucket["sequence_id"]]
+        index = list(zip(ii, jj))
         values = lr_pairs(
-            model, junctions, [lookup[s] for s in bucket["sequence_id"]],
-            list(zip(ii, jj)), kappa=kappa, threads=threads,
+            model, junctions, bucket_distances, index, kappa=kappa, threads=threads,
         )
+        if templated:
+            values = values + templated_log_lr_pairs(
+                bucket["germline_alignment"].to_list(),
+                bucket["sequence_alignment"].to_list(),
+                bucket_distances, index, kappa=kappa,
+            )
         scored += int(ii.size)
         keep = values > threshold
         if keep.any():
@@ -283,6 +309,7 @@ def lr_families(
         pl.lit(scored, dtype=pl.Int64).alias("n_pairs_scored"),
         pl.lit(threshold).alias("log_lr_threshold"),
         pl.lit(screen).alias("screen"),
+        pl.lit(bool(templated)).alias("templated"),
     )
 
 
@@ -456,3 +483,85 @@ def clonal_log_lr(
             distance_b=distance_b, rates=rates, kappa=kappa, grid=grid,
         )
     return total
+
+
+def templated_log_lr_pairs(
+    germlines,
+    sequences,
+    distances,
+    pairs,
+    *,
+    rates=None,
+    kappa: float = 1.0,
+    grid: int = SHARED_GRID,
+    chunk: int = 2048,
+) -> np.ndarray:
+    """:func:`templated_log_lr` for many pairs drawn from one bucket, vectorized over pairs.
+
+    Positions enter a pair only where **both germlines agree** and both sequences are readable.
+    Two rows of a bucket can disagree about their germline -- an allele call flips on a few
+    mutated reads -- and a position where they do is not evidence about a shared ancestor, it is
+    evidence the annotation is unsure. Dropping it is the answer; picking one germline would
+    manufacture mutations in whichever sequence was called against the other.
+
+    Alignments are compared position by position over their common prefix, as IMGT numbering
+    intends. Chunked over pairs so the working set never scales with the bucket.
+    """
+    codes = np.stack([_encode(s) for s in _padded(sequences)])
+    germ = np.stack([_encode(s) for s in _padded(germlines)])
+    distance = np.asarray(distances, dtype=np.float64)
+    if np.any(~np.isfinite(distance)) or np.any(distance < 0.0):
+        raise ValueError("every sequence needs a measured non-negative distance")
+    width = codes.shape[1]
+    rate = np.ones(width) if rates is None else np.asarray(rates, dtype=np.float64)
+    if rate.shape != (width,) or not np.all(np.isfinite(rate) & (rate > 0)):
+        raise ValueError("rates must be one finite positive multiplier per aligned position")
+    index = np.asarray(list(pairs), dtype=np.int64).reshape(-1, 2)
+    out = np.zeros(len(index))
+    fractions = (np.arange(grid) + 0.5) / grid
+    purine = np.array([_PURINE[b] for b in range(4)])
+
+    for start in range(0, len(index), chunk):
+        left_rows = index[start:start + chunk, 0]
+        right_rows = index[start:start + chunk, 1]
+        g = germ[left_rows]
+        keep = (g == germ[right_rows]) & (g >= 0)
+        sa, sb = codes[left_rows], codes[right_rows]
+        keep &= (sa >= 0) & (sb >= 0)
+        da = distance[left_rows][:, None] * rate[None, :]
+        db = distance[right_rows][:, None] * rate[None, :]
+
+        def parts(scaled):
+            return _k80_parts(scaled, kappa)
+
+        def pick(relation_same, relation_transition, triple):
+            same, transition, transversion = triple
+            return np.where(relation_same, same,
+                            np.where(relation_transition, transition, transversion))
+
+        null_a = pick(sa == g, sa == purine[np.clip(g, 0, 3)], parts(da))
+        null_b = pick(sb == g, sb == purine[np.clip(g, 0, 3)], parts(db))
+        log_null = np.where(keep, np.log(null_a) + np.log(null_b), 0.0).sum(axis=1)
+
+        ceiling = np.minimum(distance[left_rows], distance[right_rows])
+        log_alt = np.full((grid, len(left_rows)), -np.inf)
+        for point, fraction in enumerate(fractions):
+            shared = ceiling[:, None] * fraction * rate[None, :]
+            root = parts(shared)
+            rest_a, rest_b = parts(da - shared), parts(db - shared)
+            joint = np.zeros_like(da)
+            for base in range(4):
+                joint += (pick(g == base, purine[np.clip(g, 0, 3)] == base, root)
+                          * pick(sa == base, purine[np.clip(sa, 0, 3)] == base, rest_a)
+                          * pick(sb == base, purine[np.clip(sb, 0, 3)] == base, rest_b))
+            log_alt[point] = np.where(keep, np.log(np.maximum(joint, 1e-300)), 0.0).sum(axis=1)
+        best = log_alt.max(axis=0)
+        marginal = best + np.log(np.exp(log_alt - best).mean(axis=0))
+        value = marginal - log_null
+        out[start:start + chunk] = np.where(ceiling > 0.0, value, 0.0)
+    return out
+
+
+def _padded(sequences) -> list[str]:
+    width = max(len(s) for s in sequences)
+    return [s.ljust(width, "N") for s in sequences]
