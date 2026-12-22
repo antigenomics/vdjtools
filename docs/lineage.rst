@@ -493,6 +493,60 @@ measured kappa 1.953, mean V-region distance 0.0921:
      - 159 / 2,623
      - 1,346 / 2,623
 
+``alpha`` at the widest screen, same donor, same scores:
+
+.. list-table::
+   :header-rows: 1
+
+   * - alpha
+     - links
+     - families
+     - largest
+     - backwards switches
+     - indel changes
+     - reversions
+   * - 5e-2
+     - 75,295
+     - 521
+     - 189
+     - 25 / 1,725
+     - 87 / 1,990
+     - 618 / 1,990
+   * - 1e-3
+     - 74,479
+     - 524
+     - 189
+     - 22 / 1,704
+     - 83 / 1,968
+     - 595 / 1,968
+   * - 1e-6
+     - 72,144
+     - 523
+     - 189
+     - 21 / 1,648
+     - 76 / 1,916
+     - 550 / 1,916
+   * - 1e-12
+     - 65,816
+     - 487
+     - 189
+     - 20 / 1,477
+     - 53 / 1,741
+     - 434 / 1,741
+
+**Inside one donor alpha is a weak lever and that is the right reading, not a disappointment.**
+Twelve orders of magnitude take the links down 13 % and the backwards-switch rate from 1.45 %
+to 1.35 %; the largest family never breaks. What is left is edges inside families that really
+are related, where a reversion is an ordinary parsimony artefact rather than a wrong link.
+
+**Across donors it is a strong lever**, because there it removes bridges rather than family
+interiors. Pooling two donors makes every link spanning them false by construction: over six
+reproducible subsamples (1,145 to 2,189 clonotypes each, 503,655 linked pairs in all) there are
+**198 cross-donor pairs**, all of them in one subsample, and on that subsample tightening alpha
+from 5e-2 to 1e-3 to 1e-6 takes them from **198 to 72 to 6** while the links fall 37 %. Note
+what this measurement can and cannot see: a false link between two sequences of the *same*
+donor is invisible to it, so the cross-donor rate is a lower bound on the false-link rate.
+
 Two things to read off it. **The screen stops deciding anything past 0.20**: widening it from
 0.20 to 0.50 takes the likelihood ratio's links from 74,559 to 75,295 and leaves the family
 count and the largest family where they were, while the pairs scored grow sevenfold. So
