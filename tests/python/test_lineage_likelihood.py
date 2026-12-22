@@ -200,3 +200,35 @@ def test_an_alignment_whose_rows_disagree_about_length_is_refused():
 
     with pytest.raises(ValueError, match="one alignment"):
         templated_log_lr("ACGT", "ACG", "ACGT", distance_a=0.01, distance_b=0.01)
+
+
+def test_the_two_halves_add_and_either_can_stand_alone():
+    """No position enters both halves, so the whole log ratio is their sum."""
+    from vdjtools.lineage import clonal_log_lr
+    from vdjtools.lineage.likelihood import templated_log_lr
+
+    model, length, pool = _pool()
+    rng = np.random.default_rng(11)
+    ancestor, v_call, j_call = pool[0]
+    a, b = _mutate(rng, ancestor, 3), _mutate(rng, ancestor, 4)
+    germline = "ACGTACGTACGTACGTACGTACGTACGTACGT" * 3
+    ta, tb = list(germline), list(germline)
+    for position in (5, 20, 41):
+        ta[position] = tb[position] = "T" if germline[position] != "T" else "A"
+    distances = dict(distance_a=3 / length, distance_b=4 / length)
+
+    junction_only = clonal_log_lr(model, a, b, v=v_call, j=j_call, **distances)
+    both = clonal_log_lr(model, a, b, v=v_call, j=j_call, germline=germline,
+                         templated_a="".join(ta), templated_b="".join(tb), **distances)
+    templated = templated_log_lr(germline, "".join(ta), "".join(tb), **distances)
+    assert both == pytest.approx(junction_only + templated, rel=1e-12)
+    assert templated > 0.0
+
+
+def test_a_half_supplied_templated_alignment_is_refused():
+    from vdjtools.lineage import clonal_log_lr
+
+    model, length, pool = _pool()
+    with pytest.raises(ValueError, match="all three"):
+        clonal_log_lr(model, pool[0][0], pool[0][0], distance_a=0.01, distance_b=0.01,
+                      germline="ACGT")

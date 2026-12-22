@@ -38,6 +38,7 @@ from ..model.weighted import BASES, _PURINE
 
 __all__ = [
     "SHARED_GRID",
+    "clonal_log_lr",
     "lr_families",
     "markov_threshold",
     "templated_log_lr",
@@ -407,3 +408,51 @@ def templated_log_lr(
     # Uniform prior over the grid: the mean of the alternative's likelihood, in logs.
     marginal = best + math.log(float(np.exp(log_alt - best).mean()))
     return marginal - log_null
+
+
+def clonal_log_lr(
+    model,
+    junction_a: str,
+    junction_b: str,
+    *,
+    distance_a: float,
+    distance_b: float,
+    germline: str | None = None,
+    templated_a: str | None = None,
+    templated_b: str | None = None,
+    rates=None,
+    v: str | None = None,
+    j: str | None = None,
+    kappa: float = 1.0,
+    stop_free: bool = True,
+    grid: int = SHARED_GRID,
+) -> float:
+    """The whole clonal likelihood ratio: the junction's evidence plus the templated region's.
+
+    The two halves are independent given the ancestor -- the junction is non-templated and the
+    V/J region is templated, so no position enters both -- and a log likelihood ratio of
+    independent parts is their sum. They carry different evidence and neither replaces the
+    other: the junction says how surprising it is that one recombination made both, and the
+    templated region says how surprising it is that both departed from germline the same way.
+
+    Supply ``germline``, ``templated_a`` and ``templated_b`` as one alignment to include the
+    second half. Without them the result is the junction term alone, which is a complete
+    answer for a sequence set with no usable V alignment rather than a degraded one -- but say
+    which you used, since the two are not on the same scale.
+    """
+    total = junction_log_lr(
+        model, junction_a, junction_b, distance_a=distance_a, distance_b=distance_b,
+        v=v, j=j, kappa=kappa, stop_free=stop_free,
+    )
+    supplied = [germline, templated_a, templated_b]
+    if any(x is not None for x in supplied):
+        if any(x is None for x in supplied):
+            raise ValueError(
+                "the templated term needs all three of germline, templated_a and templated_b; "
+                "omit all three for the junction term alone"
+            )
+        total += templated_log_lr(
+            germline, templated_a, templated_b, distance_a=distance_a,
+            distance_b=distance_b, rates=rates, kappa=kappa, grid=grid,
+        )
+    return total
