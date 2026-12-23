@@ -8,8 +8,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from vdjtools.lineage import (branch_events, family_trees, mrca_sequences, site_spectrum,
-                              spectrum_bins)
+from vdjtools.lineage import (OPPORTUNITY_CONVENTION, branch_events, clone_opportunities,
+                              family_trees, mrca_sequences, site_spectrum, spectrum_bins,
+                              spectrum_selection)
 
 G = "ACGTTGCAACGGTTACCAGTGACATCGGATTACCGGATCA" * 3     # 120 nt, a whole number of codons
 
@@ -272,3 +273,97 @@ def test_an_empty_input_gives_a_typed_empty_frame():
     assert res.height == 0
     assert res.schema["frequency"] == pl.Float64
     assert spectrum_bins(res, bins=4)["n_sites"].to_list() == [0, 0, 0, 0]
+
+
+# ---- the opportunity convention, and what a ratio against it is worth ----------------------
+
+
+def test_the_opportunity_table_counts_each_clone_position_once():
+    """Ten members covering one position give it one opportunity, not ten."""
+    df = frame(FAMILY)
+    opportunities = clone_opportunities(df)
+    assert opportunities.height == len(G)
+    assert set(opportunities["clone_id"]) == {"C1"}
+    assert opportunities["position"].to_list() == list(range(1, len(G) + 1))
+    # Every position opens three substitutions, so the two opportunity shares sum to one each.
+    silent = opportunities["n_synonymous"].sum() / 3.0
+    assert 0.0 < silent < opportunities.height
+    assert opportunities["n_callable"].to_list() == [4] * len(G)
+
+
+def test_the_two_opportunity_shares_sum_to_the_sites_counted():
+    df = frame(FAMILY)
+    table = spectrum_selection(site_spectrum(df), clone_opportunities(df), bins=4)
+    total = table["opportunities_replacement"][0] + table["opportunities_silent"][0]
+    assert total == pytest.approx(float(len(G)))
+
+
+def test_the_ratio_is_the_hand_calculation():
+    df = frame(FAMILY)
+    sites, opportunities = site_spectrum(df), clone_opportunities(df)
+    table = spectrum_selection(sites, opportunities, bins=4)
+    silent = opportunities["n_synonymous"].sum() / 3.0
+    replacement = float(len(G)) - silent
+    for row in table.iter_rows(named=True):
+        assert row["pi_n"] == pytest.approx(row["n_replacement"] / replacement)
+        assert row["pi_s"] == pytest.approx(row["n_silent"] / silent)
+        if row["n_silent"]:
+            assert row["pi_n_pi_s"] == pytest.approx(row["pi_n"] / row["pi_s"])
+        else:
+            assert row["pi_n_pi_s"] is None
+    # Every classified site lands in exactly one bin.
+    classified = sites.filter(pl.col("rs_class").is_not_null()).height
+    assert table["n_replacement"].sum() + table["n_silent"].sum() == classified
+
+
+def test_a_bin_with_no_silent_mutation_is_a_refusal_not_an_infinity():
+    df = frame(FAMILY)
+    table = spectrum_selection(site_spectrum(df), clone_opportunities(df), bins=4)
+    empty = table.filter(pl.col("n_silent") == 0)
+    assert empty.height
+    assert empty["pi_n_pi_s"].null_count() == empty.height
+
+
+def test_the_pseudocount_travels_with_the_numbers_it_changed():
+    df = frame(FAMILY)
+    sites, opportunities = site_spectrum(df), clone_opportunities(df)
+    plain = spectrum_selection(sites, opportunities, bins=4)
+    padded = spectrum_selection(sites, opportunities, bins=4, pseudocount=1.0)
+    assert plain["pseudocount"].to_list() == [0.0] * plain.height
+    assert padded["pseudocount"].to_list() == [1.0] * padded.height
+    assert padded["pi_n_pi_s"].null_count() == 0          # no bin is a refusal any more
+    assert plain["opportunity_convention"][0] == OPPORTUNITY_CONVENTION
+    # The counts are the same measurement; only the ratio moved.
+    assert padded["n_replacement"].to_list() == plain["n_replacement"].to_list()
+
+
+def test_every_bin_is_present_even_with_nothing_in_it():
+    table = spectrum_selection(site_spectrum(frame(FAMILY)), clone_opportunities(frame(FAMILY)),
+                               bins=20)
+    assert table.height == 20
+    assert table["lower"].to_list() == [i / 20 for i in range(20)]
+    assert table["upper"][-1] == 1.0
+
+
+def test_grouping_needs_the_column_in_both_tables():
+    df = frame(FAMILY)
+    sites, opportunities = site_spectrum(df), clone_opportunities(df)
+    grouped = spectrum_selection(sites, opportunities, bins=4, by=("region",))
+    assert set(grouped["region"]) <= set(opportunities["region"])
+    # Each region's opportunity is its own, so the shares sum to the whole V region again.
+    per_region = grouped.group_by("region").agg(
+        pl.col("opportunities_replacement").first(), pl.col("opportunities_silent").first())
+    total = (per_region["opportunities_replacement"].sum()
+             + per_region["opportunities_silent"].sum())
+    assert total == pytest.approx(float(len(G)))
+    with pytest.raises(ValueError, match="not in sites"):
+        spectrum_selection(sites, opportunities.with_columns(pl.lit("x").alias("compartment")),
+                           by=("compartment",))
+
+
+def test_it_refuses_the_wrong_table_by_name():
+    df = frame(FAMILY)
+    with pytest.raises(ValueError, match="clone_opportunities"):
+        spectrum_selection(site_spectrum(df), df)
+    with pytest.raises(ValueError, match="site_spectrum"):
+        spectrum_selection(clone_opportunities(df), clone_opportunities(df))

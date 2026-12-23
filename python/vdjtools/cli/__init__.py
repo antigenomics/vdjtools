@@ -2310,6 +2310,16 @@ def lineage_spectrum(
     events: Optional[Path] = typer.Option(None, "--events", help="Also write how many times "
                                                                  "each substitution arose on "
                                                                  "the tree."),
+    selection: Optional[Path] = typer.Option(None, "--selection", help="Also write the "
+                                                                      "replacement and silent "
+                                                                      "rates per frequency "
+                                                                      "bin, each against its "
+                                                                      "own opportunity."),
+    selection_bins: int = typer.Option(5, help="Frequency bins for --selection."),
+    pseudocount: float = typer.Option(0.0, help="Added to both counts of --selection before "
+                                                "the ratio, and reported in its output. At 0 "
+                                                "a bin with no silent mutation has a null "
+                                                "ratio rather than an infinity."),
     max_position: Optional[int] = typer.Option(None, help="Truncate the alignment here."),
     clone_column: str = typer.Option("clone_id"),
     n_rows: Optional[int] = typer.Option(None),
@@ -2320,11 +2330,17 @@ def lineage_spectrum(
     position are two sites, never pooled. Each site carries its own callable denominator, so a
     frequency of 1 on two covered members is not mistaken for one on forty.
     """
-    from vdjtools.lineage import branch_events, family_trees, site_spectrum, spectrum_bins
+    from vdjtools.lineage import (branch_events, clone_opportunities, family_trees,
+                                  site_spectrum, spectrum_bins, spectrum_selection)
     df = _read_airr_flat(path, n_rows)
     if clone_column not in df.columns:
         raise typer.BadParameter(f"{clone_column!r} is not a column; have {df.columns}")
     sites = site_spectrum(df, clone_column=clone_column, root=root, max_position=max_position)
+    if selection is not None:
+        _write(spectrum_selection(
+            sites, clone_opportunities(df, clone_column=clone_column,
+                                       max_position=max_position),
+            bins=selection_bins, pseudocount=pseudocount), selection)
     if events is not None:
         _write(branch_events(family_trees(df, clone_column=clone_column, min_size=2)), events)
     if bins:

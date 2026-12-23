@@ -344,6 +344,19 @@ def test_spectrum_bins_and_writes_branch_events(clonal, tmp_path):
     assert {"n_events", "n_ambiguous_edges"} <= set(read(ev).columns)
 
 
+def test_spectrum_writes_the_selection_table_beside_the_sites(clonal, tmp_path):
+    out, pi = tmp_path / "s.tsv", tmp_path / "pi.tsv"
+    run("lineage", "spectrum", str(clonal), "--selection", str(pi), "--selection-bins", "5",
+        "--pseudocount", "0.5", "-o", str(out))
+    got = read(pi)
+    assert got.height == 5
+    assert {"bin_index", "lower", "upper", "n_replacement", "n_silent", "pi_n", "pi_s",
+            "pi_n_pi_s", "pseudocount", "opportunity_convention"} <= set(got.columns)
+    assert {float(x) for x in got["pseudocount"]} == {0.5}
+    # The pseudocount is in both counts, so no bin can be a refusal here.
+    assert all(x not in (None, "") for x in got["pi_n_pi_s"].to_list())
+
+
 def test_spectrum_takes_the_mrca_root(clonal, tmp_path):
     out = tmp_path / "m.tsv"
     run("lineage", "spectrum", str(clonal), "--root", "mrca", "-o", str(out))
