@@ -315,3 +315,145 @@ def spectrum_bins(sites: pl.DataFrame, *, bins: int = 20, by: tuple[str, ...] = 
                .with_columns(pl.col("n_sites").fill_null(0))
                .sort([*by, "bin_index"]))
     return out.drop("_") if not by else out
+
+
+#: How an opportunity is counted when a mutation is classified replacement or silent. Each
+#: callable position opens three substitutions; ``n_synonymous`` of them leave the amino acid
+#: alone, so the position contributes ``n_synonymous / 3`` silent and the rest replacement
+#: opportunity. That is the per-site form of the Nei-Gojobori convention
+#: (doi:10.1093/oxfordjournals.molbev.a040410), counted here from the germline codon with one
+#: position substituted -- the same codon the ``rs_class`` of a mutation is decided from, so
+#: numerator and denominator cannot disagree about what a replacement is.
+OPPORTUNITY_CONVENTION = "nei-gojobori-per-site"
+
+
+def clone_opportunities(df: pl.DataFrame, *, clone_column: str = "clone_id",
+                        regions=IMGT_V_REGIONS, max_position: int | None = None,
+                        id_column: str = "sequence_id",
+                        sequence_column: str = "sequence_alignment",
+                        germline_column: str = "germline_alignment") -> pl.DataFrame:
+    """One row per ``(clone, position)`` that at least one member could be measured at.
+
+    The denominator side of :func:`spectrum_selection`, on the same basis as
+    :func:`site_spectrum`'s numerator: a distinct mutation is counted once however many
+    members carry it, so a position is counted once however many members cover it.
+    ``n_callable`` travels with the row, so a position one member covers is never mistaken for
+    one the whole family covers.
+
+    ``n_synonymous`` is a property of the germline codon, and a family has one germline, so it
+    is constant across the members of a ``(clone, position)`` -- which this checks rather than
+    assumes.
+    """
+    renamed = df.rename({id_column: "sequence_id", sequence_column: "sequence_alignment",
+                         germline_column: "germline_alignment"}) \
+        if (id_column, sequence_column, germline_column) != \
+           ("sequence_id", "sequence_alignment", "germline_alignment") else df
+    opportunities = profile(renamed, regions=regions, max_position=max_position)["opportunities"]
+    clone_of = df.select(pl.col(id_column).alias("sequence_id"),
+                         pl.col(clone_column).cast(pl.String).alias("clone_id"))
+    out = (opportunities.filter(pl.col("callable"))
+           .join(clone_of, on="sequence_id", how="inner")
+           .group_by("clone_id", "position", "region").agg(
+               pl.col("sequence_id").n_unique().alias("n_callable"),
+               pl.col("n_synonymous").first().cast(pl.Float64).alias("n_synonymous"),
+               pl.col("n_synonymous").n_unique().alias("_k")))
+    disagreeing = out.filter(pl.col("_k") > 1)
+    if disagreeing.height:
+        raise AssertionError(
+            "the synonymous-alternative count disagrees between members of one (clone, "
+            "position), which one germline codon cannot produce: "
+            f"{disagreeing.head(3).select('clone_id', 'position').rows()}")
+    return out.drop("_k").sort("clone_id", "position")
+
+
+def spectrum_selection(sites: pl.DataFrame, opportunities: pl.DataFrame, *, bins: int = 5,
+                       by: tuple[str, ...] = (), pseudocount: float = 0.0,
+                       column: str = "frequency") -> pl.DataFrame:
+    """Replacement and silent rates per frequency bin, each against its own opportunity.
+
+    A raw replacement-to-silent ratio is not a selection read-out, because the two have
+    different opportunity: most positions can be changed to a different amino acid more easily
+    than to the same one. Dividing each count by its own opportunity
+    (:data:`OPPORTUNITY_CONVENTION`) is what makes ``pi_n_pi_s`` comparable between bins, and
+    binning by frequency is what separates the mutations a family fixed early from the ones
+    single members carry.
+
+    ``bins`` equal-width frequency bins over ``[0, 1]``, with 1.0 inside the last one, exactly
+    as :func:`spectrum_bins` cuts them. ``by`` groups them further, typically by
+    ``("clone_id",)`` or ``("region",)``; every grouping column must be in **both** tables,
+    since the opportunity has to be restricted to the same sites the counts came from.
+
+    ``pseudocount`` is added to both counts before the ratio, and is reported in the output
+    rather than described here, because a ratio computed with one is not the same quantity as
+    a ratio computed without. It defaults to **0**, where a bin with no silent mutation gets a
+    null ``pi_n_pi_s`` rather than an infinity -- a refusal, not a borrowed value.
+
+    **This is not a reproduction of any published analysis and is not named after one.** The
+    opportunity convention is a published method and is cited where it is defined; the bin
+    count, the pseudocount and the root are the caller's, and all three travel in the output
+    so that two tables are never compared across a convention they do not share.
+    """
+    if bins < 1:
+        raise ValueError(f"bins must be at least 1, got {bins}")
+    if pseudocount < 0.0:
+        raise ValueError("pseudocount must be non-negative")
+    for name, table, needed in (("sites", sites, {"clone_id", "position", "rs_class", column}),
+                                ("opportunities", opportunities,
+                                 {"clone_id", "position", "n_synonymous"})):
+        missing = needed - set(table.columns)
+        if missing:
+            raise ValueError(
+                f"{name} is missing {sorted(missing)}; it should be the table "
+                f"{'site_spectrum' if name == 'sites' else 'clone_opportunities'} returns")
+    for key in by:
+        for name, table in (("sites", sites), ("opportunities", opportunities)):
+            if key not in table.columns:
+                raise ValueError(f"grouping column {key!r} is not in {name}")
+
+    counted = (spectrum_bins(sites.filter(pl.col("rs_class").is_not_null()),
+                             bins=bins, by=(*by, "rs_class"), column=column)
+               .pivot(on="rs_class", index=[*by, "bin_index", "lower", "upper"],
+                      values="n_sites")
+               if sites.height else pl.DataFrame())
+    grid = (opportunities.select(list(by)).unique() if by else pl.DataFrame({"_": [0]})).join(
+        pl.DataFrame({"bin_index": np.arange(bins, dtype=np.int64),
+                      "lower": np.arange(bins) / bins,
+                      "upper": (np.arange(bins) + 1) / bins}), how="cross")
+    if not by:
+        grid = grid.drop("_")
+    if counted.height:
+        for rs in ("R", "S"):
+            if rs not in counted.columns:
+                counted = counted.with_columns(pl.lit(0, dtype=pl.Int64).alias(rs))
+        grid = grid.join(counted.select(*by, "bin_index",
+                                        pl.col("R").alias("n_replacement"),
+                                        pl.col("S").alias("n_silent")),
+                         on=[*by, "bin_index"], how="left")
+    else:
+        grid = grid.with_columns(pl.lit(None, dtype=pl.Int64).alias("n_replacement"),
+                                 pl.lit(None, dtype=pl.Int64).alias("n_silent"))
+
+    # One opportunity per (clone, position), split between the two classes by the germline
+    # codon -- the denominator does not depend on the bin, which is why a bin's ratio is
+    # comparable with any other bin's.
+    share = opportunities.with_columns(
+        (pl.col("n_synonymous") / 3.0).alias("_silent")).with_columns(
+        (1.0 - pl.col("_silent")).alias("_replacement"))
+    totals = (share.group_by(list(by)).agg(pl.col("_replacement").sum(), pl.col("_silent").sum())
+              if by else share.select(pl.col("_replacement").sum(), pl.col("_silent").sum()))
+    out = (grid.join(totals, on=list(by), how="left") if by else grid.join(totals, how="cross"))
+    return (out.with_columns(pl.col("n_replacement", "n_silent").fill_null(0))
+            .with_columns(
+                pl.col("_replacement").alias("opportunities_replacement"),
+                pl.col("_silent").alias("opportunities_silent"),
+                ((pl.col("n_replacement") + pseudocount) / pl.col("_replacement")).alias("pi_n"),
+                ((pl.col("n_silent") + pseudocount) / pl.col("_silent")).alias("pi_s"))
+            .with_columns(
+                pl.when(pl.col("pi_s") > 0.0)
+                .then(pl.col("pi_n") / pl.col("pi_s"))
+                .otherwise(None).alias("pi_n_pi_s"),
+                pl.lit(float(pseudocount)).alias("pseudocount"),
+                pl.lit(OPPORTUNITY_CONVENTION).alias("opportunity_convention"),
+                pl.lit(column).alias("frequency_column"))
+            .drop("_replacement", "_silent")
+            .sort([*by, "bin_index"]))

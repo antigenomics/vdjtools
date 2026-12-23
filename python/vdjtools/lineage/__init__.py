@@ -32,8 +32,8 @@ from .read import (GENOTYPE_STATUS, genotype_digest, load_genotype,
                    read_lineage)
 from .schema import MASK_REASONS, STATUSES, manifest
 from .selection import expected_replacement, selection
-from .spectrum import (ROOTS, branch_events, mrca_sequences, site_spectrum,
-                       spectrum_bins)
+from .spectrum import (OPPORTUNITY_CONVENTION, ROOTS, branch_events, clone_opportunities,
+                       mrca_sequences, site_spectrum, spectrum_bins, spectrum_selection)
 from .targeting import (MOTIFS, TargetingModel, fit_targeting, load_targeting, motif_contexts,
                         motif_enrichment, targeting_weights)
 from .trees import (ROOT, LineageTree, ancestral, consensus, discriminating_positions,
@@ -55,6 +55,7 @@ __all__ = ["branch_profile", "clonal_log_lr", "junction_log_lr", "lr_families", 
            "motif_enrichment", "motif_contexts", "MOTIFS",
            "selection", "expected_replacement",
            "site_spectrum", "spectrum_bins", "mrca_sequences", "branch_events", "ROOTS",
+           "clone_opportunities", "spectrum_selection", "OPPORTUNITY_CONVENTION",
            "clonal_families", "clone_germline", "distance_to_nearest", "gene_of", "DEFAULT_THRESHOLD",
            "auto_threshold", "mutation_frequency", "AUTO_OFFSET", "AUTO_BOUNDS",
            "LineageTree", "lineage_tree", "family_trees", "ancestral", "switch_count",
