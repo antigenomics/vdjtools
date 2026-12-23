@@ -1265,7 +1265,8 @@ Command line
    vdjtools lineage persistence clones.tsv --label timepoint \
        --order d0,d14,d28 -o persistence.tsv
    vdjtools lineage spectrum   clones.tsv --bins 20 --per-clone -o spectrum.tsv
-   vdjtools lineage spectrum   clones.tsv --selection pi.tsv --selection-bins 5 -o sites.tsv
+   vdjtools lineage spectrum   clones.tsv --selection pi.tsv --selection-bins 5 \
+       --pseudocount 0 -o sites.tsv
    vdjtools lineage export     clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
    vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
