@@ -39,6 +39,7 @@ docs/_build/
 
 # scratch
 tmp/
+.scratch/
 
 # example-notebook data (fetched from HuggingFace, md5-cached; never committed)
 examples/.data/
@@ -46,7 +47,6 @@ examples/.data/
 # marimo session/run cache
 __marimo__/
 
-<<<<<<< Updated upstream
 # coverage artifacts
 .coverage
 .coverage.*
@@ -102,7 +102,5 @@ screpertoire_airr.tsv
 
 # Private retired branches, notes and scratch; never package or publish.
 /attic/
-=======
 # claude-obsidian-memory association marker (machine-local absolute paths)
 .claude/obsidian-sync.json
->>>>>>> Stashed changes

@@ -978,13 +978,45 @@ sites it covers.
    U-shaped spectrum. Rooting on the MRCA leaves 628 sites, **none of them fixed** — which is
    the definition working, not a filter.
 
+Replacement and silent rates per frequency bin
+----------------------------------------------
+
+A spectrum says how widely a family's mutations are shared. It does not say whether the shared
+ones are the ones that changed the protein. :func:`~vdjtools.lineage.spectrum_selection` bins
+the sites by frequency and divides each class's count by **its own opportunity**: every callable
+position opens three substitutions, ``n_synonymous`` of which are silent, so the position
+contributes ``n_synonymous / 3`` silent and the rest replacement opportunity. That is the
+per-site form of the Nei-Gojobori convention
+(`doi:10.1093/oxfordjournals.molbev.a040410 <https://doi.org/10.1093/oxfordjournals.molbev.a040410>`_),
+counted from the same germline codon the ``rs_class`` of a mutation is decided from, so the
+numerator and the denominator cannot disagree about what a replacement is.
+
+.. code-block:: python
+
+   from vdjtools.lineage import clone_opportunities, site_spectrum, spectrum_selection
+
+   sites = site_spectrum(df)
+   spectrum_selection(sites, clone_opportunities(df), bins=5)
+
+The denominator is on the same basis as the numerator: a distinct mutation is counted once
+however many members carry it, so a position is counted once however many members cover it, and
+``clone_opportunities`` carries ``n_callable`` beside it. The opportunity does not depend on the
+bin, which is what makes one bin's ratio comparable with another's.
+
+Three conventions decide the number and all three travel in the output rather than in this
+page: ``pseudocount`` (0 by default, where a bin with no silent mutation gets a **null** ratio
+rather than an infinity -- a refusal, not a borrowed value), ``opportunity_convention`` and
+``frequency_column``, beside the ``root`` the sites were counted from.
+
 .. warning::
 
-   Nothing here is the published piN/piS, a named paper's spectrum recipe, or any selection
-   statistic. Those carry their own pseudocount and opportunity conventions, and a mode named
-   after a paper that has not been checked against that paper's own code would be a borrowed
-   constant wearing the paper's name. For selection see
-   :func:`~vdjtools.lineage.selection`, which states its own targeting model.
+   This is **not** a reproduction of any published analysis and is not named after one. The
+   opportunity convention is a published method and is cited above; the bin count, the
+   pseudocount and the root are the caller's. A mode named after a paper and not checked
+   against that paper's own code would be a borrowed constant wearing the paper's name, and no
+   third-party code or data is vendored here, so that check cannot be performed and the mode is
+   not offered. For selection against a targeting model see
+   :func:`~vdjtools.lineage.selection`; for selection as omega see :ref:`lineage-omega`.
 
 
 .. _lineage-export:
@@ -1193,6 +1225,7 @@ Lineage trees and ancestral reconstruction        :func:`~vdjtools.lineage.famil
 Restriction to a known donor genotype             :func:`~vdjtools.lineage.restrict_genotype`
 Individual genotype from the data                 :func:`~vdjtools.lineage.genotype_candidates`
 Mutation spectra over a family                    :func:`~vdjtools.lineage.site_spectrum`
+Replacement/silent rate per frequency bin         :func:`~vdjtools.lineage.spectrum_selection`
 Compartment occupancy and persistence             :func:`~vdjtools.lineage.compartment_summary`
 ================================================  ==========================================
 
@@ -1232,6 +1265,8 @@ Command line
    vdjtools lineage persistence clones.tsv --label timepoint \
        --order d0,d14,d28 -o persistence.tsv
    vdjtools lineage spectrum   clones.tsv --bins 20 --per-clone -o spectrum.tsv
+   vdjtools lineage spectrum   clones.tsv --selection pi.tsv --selection-bins 5 \
+       --pseudocount 0 -o sites.tsv
    vdjtools lineage export     clones.tsv -o fig/ --annotate c_call --image fig/tree.svg
    vdjtools lineage candidates clones.tsv -o cand/ --method nj --include observed
    vdjtools lineage genotype   airr.tsv --subject subject_id --clone clone_id -o suspect.tsv
