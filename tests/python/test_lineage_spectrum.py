@@ -367,3 +367,21 @@ def test_it_refuses_the_wrong_table_by_name():
         spectrum_selection(site_spectrum(df), df)
     with pytest.raises(ValueError, match="site_spectrum"):
         spectrum_selection(clone_opportunities(df), clone_opportunities(df))
+
+
+def test_a_class_with_no_opportunity_in_the_bin_is_a_null_not_a_nan():
+    """Found on the published 5.14.0 wheel, not in the tree: an all-Methionine window has no
+    synonymous opportunity at all, so ``pi_s`` was ``0/0``. A NaN is not a refusal -- it survives
+    a join and a mean looking like a number."""
+    germline = "ATG" * 40
+    first = germline[:30] + "T" + germline[31:]
+    second = germline[:60] + "T" + germline[61:]
+    frame = pl.DataFrame({
+        "sequence_id": ["a", "b"], "clone_id": ["C1", "C1"],
+        "sequence_alignment": [first, second], "germline_alignment": [germline, germline],
+    })
+    out = spectrum_selection(site_spectrum(frame), clone_opportunities(frame), bins=2)
+    assert out["opportunities_silent"].to_list() == [0.0, 0.0]
+    assert out["pi_s"].null_count() == out.height
+    assert out["pi_n_pi_s"].null_count() == out.height
+    assert not out["pi_s"].is_nan().any()
