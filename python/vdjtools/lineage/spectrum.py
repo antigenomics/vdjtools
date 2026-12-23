@@ -386,7 +386,9 @@ def spectrum_selection(sites: pl.DataFrame, opportunities: pl.DataFrame, *, bins
     ``pseudocount`` is added to both counts before the ratio, and is reported in the output
     rather than described here, because a ratio computed with one is not the same quantity as
     a ratio computed without. It defaults to **0**, where a bin with no silent mutation gets a
-    null ``pi_n_pi_s`` rather than an infinity -- a refusal, not a borrowed value.
+    null ``pi_n_pi_s`` rather than an infinity -- a refusal, not a borrowed value. A class with
+    no opportunity at all in the bin gets a null rate for the same reason: ``0/0`` is a NaN that
+    travels through a join and a mean as though it were a measurement.
 
     **This is not a reproduction of any published analysis and is not named after one.** The
     opportunity convention is a published method and is cited where it is defined; the bin
@@ -446,8 +448,14 @@ def spectrum_selection(sites: pl.DataFrame, opportunities: pl.DataFrame, *, bins
             .with_columns(
                 pl.col("_replacement").alias("opportunities_replacement"),
                 pl.col("_silent").alias("opportunities_silent"),
-                ((pl.col("n_replacement") + pseudocount) / pl.col("_replacement")).alias("pi_n"),
-                ((pl.col("n_silent") + pseudocount) / pl.col("_silent")).alias("pi_s"))
+                # A class with no opportunity in the bin is not estimable, and 0/0 is a NaN that
+                # travels as a number. Null is the answer, as it is for a zero pi_s below.
+                pl.when(pl.col("_replacement") > 0.0)
+                .then((pl.col("n_replacement") + pseudocount) / pl.col("_replacement"))
+                .otherwise(None).alias("pi_n"),
+                pl.when(pl.col("_silent") > 0.0)
+                .then((pl.col("n_silent") + pseudocount) / pl.col("_silent"))
+                .otherwise(None).alias("pi_s"))
             .with_columns(
                 pl.when(pl.col("pi_s") > 0.0)
                 .then(pl.col("pi_n") / pl.col("pi_s"))
